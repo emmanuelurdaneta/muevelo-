@@ -36,3 +36,8 @@ create index if not exists messages_trip on messages(trip_id);
 create table if not exists rejections(
   trip_id bigint references trips on delete cascade, driver_id bigint references users on delete cascade,
   primary key(trip_id,driver_id));
+-- Sugerencias: una conversación con soporte por persona (user_id), escriba quien escriba (author_id).
+create table if not exists suggestions(
+  id bigint generated always as identity primary key, user_id bigint not null references users on delete cascade,
+  author_id bigint not null references users, body text not null, at timestamptz not null default now());
+create index if not exists suggestions_user on suggestions(user_id,id);

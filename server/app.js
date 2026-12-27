@@ -63,6 +63,8 @@ export async function createApp(db,{trustProxy=0}={}){
     (select coalesce(json_agg(json_build_object('status',e.status,'note',e.note,'at',e.at) order by e.id),'[]') from events e where e.trip_id=t.id) events,
     (select coalesce(json_agg(json_build_object('id',m.id,'name',u.name,'role',u.role,'body',m.body,'at',m.at) order by m.id),'[]') from messages m join users u on u.id=m.user_id where m.trip_id=t.id) messages
     from trips t join users c on c.id=t.client_id left join users d on d.id=t.driver_id`;
+  const SUG=`(select json_agg(x order by x.id) from (select s.id,s.body,s.at,a.name,a.role from suggestions s join users a on a.id=s.author_id where s.user_id=u.id order by s.id desc limit 100) x)`;
+  const misSug=async u=>(await one(`select coalesce(${SUG},'[]') m from users u where id=$1`,[u.id])).m;
   const vivo=t=>t.status<5&&!t.cancelled_by;
   /** Trae el flete solo si la persona puede verlo. */
   async function mio(id,u,c=db,lock=''){
@@ -70,15 +72,16 @@ export async function createApp(db,{trustProxy=0}={}){
     if(!t||(u.role==='cliente'&&t.client_id!==u.id)||(u.role==='chofer'&&t.driver_id!==u.id))no(404,'No encontramos ese pedido.');
     return t}
   async function estado(u){
-    if(u.role==='cliente')return{user:pub(u),trips:await all(DETALLE+' where t.client_id=$1 order by t.id desc limit 30',[u.id])};
+    if(u.role==='cliente')return{user:pub(u),suggestions:await misSug(u),trips:await all(DETALLE+' where t.client_id=$1 order by t.id desc limit 30',[u.id])};
     if(u.role==='chofer'){
       // Antes de aceptar se muestran los barrios, no las direcciones ni los datos del cliente.
       const offers=u.available?await all(`select id,from_zone,to_zone,items,vehicle,helper,floors,pay,day,slot,km,total,fee_pct from trips t
         where status=0 and cancelled_by is null and vehicle<=$2 and not exists(select 1 from rejections r where r.trip_id=t.id and r.driver_id=$1) order by day nulls first,id`,[u.id,u.vehicle]):[];
-      return{user:pub(u),offers,trips:await all(DETALLE+' where t.driver_id=$1 order by t.id desc limit 50',[u.id]),
+      return{user:pub(u),suggestions:await misSug(u),offers,trips:await all(DETALLE+' where t.driver_id=$1 order by t.id desc limit 50',[u.id]),
         totals:await one(`select count(*) n,coalesce(sum(total*(1-fee_pct/100)),0) net from trips where driver_id=$1 and status=5 and cancelled_by is null`,[u.id])}}
     return{user:pub(u),trips:await all(DETALLE+` where (t.status<5 and t.cancelled_by is null) or t.id in(select id from trips order by id desc limit 200) order by t.id desc`),
       drivers:await all(`select id,name,phone,vehicle,plate,insured_until,active,available from users where role='chofer' order by name`),rates:await tarifas(),
+      suggestions:await all(`select u.id,u.name,u.phone,u.role,${SUG} messages from users u join (select user_id,max(id) last from suggestions group by 1 order by 2 desc limit 100) l on l.user_id=u.id order by l.last desc`),
       totals:await one(`select count(*) n,coalesce(sum(total),0) billed from trips where status=5 and cancelled_by is null`)}}
 
   const datosChofer=b=>({name:text(b.name,'Nombre',80),phone:phone(b.phone),vehicle:int(b.vehicle,'Vehículo',0,1),plate:text(b.plate,'Patente',12).toUpperCase(),insured_until:b.insured_until?fecha(b.insured_until,'Seguro'):null});
@@ -148,6 +151,11 @@ export async function createApp(db,{trustProxy=0}={}){
   ['POST','/api/pedidos/:id/asignar','admin',({u,id,b})=>tx(async c=>{
     const t=await mio(id,u,c,'for update');if(!vivo(t)||t.status>2)no(409,'Ya no se puede cambiar el chofer.');
     await dar(c,t,int(b.driver_id,'Chofer',1,2**31),u.id);return{}})],
+  // Soporte responde indicando "user_id"; los demás siempre escriben en su propia conversación.
+  ['POST','/api/sugerencias','*',async({u,b})=>{limit('sug'+u.id,u.role==='admin'?1000:40);
+    const to=u.role==='admin'?int(b.user_id,'Persona',1,2**31):u.id,body=text(b.body,'Mensaje',1000);
+    if(!await one(`select 1 from users where id=$1 and role<>'admin'`,[to]))no(404,'No encontramos a esa persona.');
+    await db.query('insert into suggestions(user_id,author_id,body) values($1,$2,$3)',[to,u.id,body]);return{}}],
   ['POST','/api/disponible','chofer',async({u,b})=>{await db.query('update users set available=$2 where id=$1',[u.id,b.available===true]);return{}}],
   ['POST','/api/choferes','admin',async({b})=>{const d=datosChofer(b),h=await hashPass(pass(b.password));
     return one(`insert into users(role,name,phone,vehicle,plate,insured_until,pass) values('chofer',$1,$2,$3,$4,$5,$6) returning id`,[...Object.values(d),h]).catch(repetido)}],

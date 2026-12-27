@@ -34,3 +34,7 @@ form.say{grid-template-columns:1fr auto;gap:8px}
 #aviso{position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));max-width:480px;margin:auto;background:#10192b;color:#fff;border:1px solid #fff5;border-radius:12px;padding:14px;z-index:9}
 #red{background:var(--red);color:var(--card);text-align:center;padding:8px;font-weight:600}
 @media(max-width:860px){.cols,.det{grid-template-columns:1fr}}
+.top .wrap{flex-wrap:nowrap}.top h1{overflow-wrap:anywhere}
+.clave{display:grid;grid-template-columns:1fr auto;gap:8px}.clave button{min-width:84px}
+.girando::before{content:"";display:inline-block;width:1em;height:1em;margin-right:.5em;vertical-align:-.15em;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:girar .8s linear infinite}
+#carga{place-items:center;padding-top:80px}@keyframes girar{to{transform:rotate(1turn)}}@media(prefers-reduced-motion:reduce){.girando::before{animation-duration:3s}}

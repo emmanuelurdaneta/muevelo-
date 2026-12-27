@@ -22,6 +22,11 @@ Para apagar: `Ctrl+C`. Los datos quedan guardados. Para borrarlos y empezar de c
 
 Estas claves son públicas: usá este modo solo en tu red de casa y sin datos reales.
 
+### Actualizar a una versión nueva
+1. Bajá los cambios en la misma carpeta: `git pull` si la clonaste, o descomprimí el zip nuevo encima.
+2. Ejecutá otra vez `docker compose up --build`. Las cuentas y los pedidos se conservan.
+3. Instalá los APK nuevos encima de los anteriores, sin desinstalar.
+
 ## 2. Tu Android
 1. Pasá `fletes-cliente-prueba.apk` y `fletes-chofer-prueba.apk` al teléfono, por cable o por Drive, y abrilos. Android va a pedir permiso para instalar apps de ese origen.
 2. Conectá el teléfono al mismo Wi-Fi que la PC.

@@ -22,6 +22,9 @@ for(const[k,a]of Object.entries(APPS)){
   // Sin copia de seguridad automática: ahí viaja la sesión iniciada.
   const man=path.join(dir,'android/app/src/main/AndroidManifest.xml');
   await writeFile(man,(await readFile(man,'utf8')).replace('allowBackup="true"','allowBackup="false"'));
+  // Versión: sale de android/package.json. El código sube con cada una para que Android acepte la actualización.
+  const gr=path.join(dir,'android/app/build.gradle'),ver=JSON.parse(await readFile(path.join(aqui,'package.json'),'utf8')).version,[x,y,z]=ver.split('.').map(Number);
+  await writeFile(gr,(await readFile(gr,'utf8')).replace(/versionCode \d+/,`versionCode ${x*10000+y*100+z}`).replace(/versionName "[^"]*"/,`versionName "${ver}"`));
   // Ícono: el mismo camión de la web.
   const res=path.join(dir,'android/app/src/main/res'),v=(n,s)=>writeFile(path.join(res,n),'<?xml version="1.0" encoding="utf-8"?>\n'+s);
   await mkdir(path.join(res,'drawable'),{recursive:true});

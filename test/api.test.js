@@ -51,6 +51,13 @@ test('vehículo, rechazo y permisos',async()=>{const{id}=await pedir(cli,{vehicl
   assert.equal((await call(cli2,`/api/pedidos/${id}/cancelar`,{})).code,404);assert.equal((await call(cli2,'/api/estado')).trips.length,0);
   for(const p of['tarifas','choferes'])assert.equal((await call(cli,'/api/'+p,{})).code,403);
   assert.equal((await call('x','/api/estado')).code,401)});
+test('sugerencias: cada uno ve la suya y soporte responde',async()=>{
+  for(const[t,b]of[[cli,'Falta mi barrio'],[ch1,'Botón más grande']])assert.equal((await call(t,'/api/sugerencias',{body:b,user_id:1})).code,200);
+  const L=(await call(adm,'/api/estado')).suggestions;assert.deepEqual(L.map(x=>x.role),['chofer','cliente']);
+  assert.equal((await call(adm,'/api/sugerencias',{user_id:L[1].id,body:'Gracias'})).code,200);
+  assert.deepEqual((await call(cli,'/api/estado')).suggestions.map(m=>[m.role,m.body]),[['cliente','Falta mi barrio'],['admin','Gracias']]);
+  assert.equal((await call(ch1,'/api/estado')).suggestions.length,1);assert.equal((await call(cli2,'/api/estado')).suggestions.length,0);
+  assert.equal((await call(cli,'/api/sugerencias',{body:' '})).code,400);assert.equal((await call(adm,'/api/sugerencias',{user_id:1,body:'x'})).code,404)});
 test('precio cambiado, fecha pasada y límite de pedidos',async()=>{
   assert.equal((await call(cli2,'/api/pedidos',{...pedido,total:1})).code,409);
   assert.equal((await pedir(cli2,{day:'2020-01-01',slot:'tarde'})).code,400);assert.equal((await pedir(cli2,{day:'2030-02-30',slot:'tarde'})).code,400);

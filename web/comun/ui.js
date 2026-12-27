@@ -20,8 +20,27 @@ export const ruta=t=>html`<div class="route"><b>Retiro</b><span>${t.from_addr}, 
 export const detalle=l=>l.map(x=>html`<div class="row mut"><span>${x[0]}</span><span>${money(x[1])}</span></div>`);
 export const pasos=t=>html`<ol>${ESTADOS.map((s,i)=>{const e=t.events.findLast(e=>e.status===i);return html`<li class="${i<=t.status?'ok':''}"><span>${s}</span><span>${i<=t.status&&e?hora(e.at):''}</span></li>`})}</ol>`;
 export const contacto=(n,tel,que)=>html`<div class="row"><b>${n}</b><span class="mut">${que}</span></div><div class="wrap"><a class="boton" href="tel:+549${tel}">Llamar</a><a class="boton" href="https://wa.me/549${tel}" target="_blank" rel="noopener">WhatsApp</a></div>`;
-export const chat=(t,rol,abierto=vivo(t))=>html`<h3>Chat del pedido</h3><div class="chat">${t.messages.length?t.messages.map(m=>html`<div class="msg ${m.role===rol?'me':''}"><small>${m.role==='admin'?'Soporte':m.name}, ${hora(m.at)}</small>${m.body}</div>`):html`<p class="mut">Sin mensajes. Lo leen el cliente, el chofer y soporte.</p>`}</div>
-${abierto&&html`<form class="say" data-say="${t.id}"><input id="say${t.id}" aria-label="Mensaje" placeholder="Escribí un mensaje" maxlength="500" autocomplete="off" required><button>Enviar</button></form>`}`;
+export const mensajes=(L,rol,vacio)=>html`<div class="chat">${L.length?L.map(m=>html`<div class="msg ${m.role===rol?'me':''}"><small>${m.role==='admin'?'Soporte':m.name}, ${hora(m.at)}</small>${m.body}</div>`):html`<p class="mut">${vacio}</p>`}</div>`;
+/** Formulario de mensaje. "url" es a dónde se envía; "para" solo lo usa soporte en las sugerencias. */
+export const escribir=(id,url,max,para='')=>html`<form class="say" data-url="${url}" data-para="${para}"><input id="say${id}" aria-label="Mensaje" placeholder="Escribí un mensaje" maxlength="${max}" autocomplete="off" required><button>Enviar</button></form>`;
+export const chat=(t,rol,abierto=vivo(t))=>html`<h3>Chat del pedido</h3>${mensajes(t.messages,rol,'Sin mensajes. Lo leen el cliente, el chofer y soporte.')}${abierto&&escribir(t.id,`pedidos/${t.id}/mensajes`,500)}`;
+
+/** Deja los 10 dígitos de un celular argentino, aunque lo peguen con +54 9, 0 o 15. */
+export function digitos(v){let d=String(v).replace(/\D/g,'');
+  // Ningún código de área empieza con 54, 0 ni 9.
+  while(/^(54|0|9)/.test(d))d=d.replace(/^(54|0|9)/,'');
+  if(d.length===12&&d.startsWith('1115'))d='11'+d.slice(4);return d.slice(0,10)}
+export const celular=v=>{const d=digitos(v),c=d.startsWith('11')?[2,6]:[3,6];return[d.slice(0,c[0]),d.slice(c[0],c[1]),d.slice(c[1])].filter(Boolean).join(' ')};
+/** Separa el número mientras se escribe y dice cuántos dígitos faltan. */
+export function mascara(i){const n=document.createElement('span');n.className='mut';n.id=i.id+'-ayuda';i.after(n);i.setAttribute('aria-describedby',n.id);i.inputMode='numeric';
+  const ver=()=>{const f=10-digitos(i.value).length;n.textContent=f===10?'Código de área y número, sin 0 ni 15.':f?`${f>1?'Faltan':'Falta'} ${f} ${f>1?'números':'número'}.`:'Número completo.';i.setCustomValidity(f&&f<10?'El celular tiene que tener 10 números.':'')};
+  i.addEventListener('input',()=>{const fin=i.selectionStart===i.value.length,antes=digitos(i.value.slice(0,i.selectionStart)).length;i.value=celular(i.value);
+    if(!fin){let p=0,k=0;while(k<antes&&p<i.value.length)if(/\d/.test(i.value[p++]))k++;i.setSelectionRange(p,p)}ver()});
+  ver();return v=>{i.value=celular(v);ver()}}
+/** Agrega "Ver" a un campo de clave. Devuelve una función que la vuelve a ocultar. */
+export function verClave(i){const c=document.createElement('span'),b=document.createElement('button');c.className='clave';b.type='button';i.replaceWith(c);c.append(i,b);
+  const poner=v=>{i.type=v?'text':'password';b.textContent=v?'Ocultar':'Ver';b.setAttribute('aria-label',v?'Ocultar la clave':'Ver la clave');b.setAttribute('aria-pressed',v)};
+  i.autocapitalize='off';i.spellcheck=false;b.onclick=()=>{poner(i.type==='password');i.focus()};poner(false);return()=>poner(false)}
 
 /** Pinta solo si cambió, y conserva lo que la persona está escribiendo. */
 const last=new WeakMap();
@@ -38,29 +57,40 @@ export function sonar(){navigator.vibrate?.([200,100,200]);if(!audio)return;for(
 
 /** Arma ingreso, sesión y actualización periódica; cada app aporta su pantalla. */
 export function app({rol,titulo,registro=false,ancho=false,pintar,acciones={},alEntrar}){
-  const KEY='fletes-'+rol;let token=localStorage.getItem(KEY),S=null,seq=0,nuevo=false,t=0;
-  document.body.innerHTML=html`<div id="red" hidden role="alert">Sin conexión. Reintentando…</div><header class="top"><h1>${titulo}</h1><button id="salir" hidden>Salir</button></header>
+  const KEY='fletes-'+rol;let token=localStorage.getItem(KEY),S=null,seq=0,nuevo=false,t=0,verSug=false;
+  document.body.innerHTML=html`<div id="red" hidden role="alert">Sin conexión. Reintentando…</div><header class="top"><h1>${titulo}</h1><div class="wrap" id="menu" hidden>${rol!=='admin'&&html`<button id="bsug" aria-pressed="false">Sugerencias</button>`}<button id="salir">Salir</button></div></header>
   <main id="login"><form id="fin"><h2 id="ftit"></h2><label id="lname">Nombre<input id="fname" autocomplete="name" maxlength="80"></label>
   <label>Celular<input id="fphone" type="tel" autocomplete="tel" required placeholder="11 1234 5678"></label><label>Clave<input id="fpass" type="password" minlength="8" required></label>
-  ${EDITABLE&&html`<label>Servidor de prueba<input id="fsrv" required autocapitalize="off" autocomplete="off" value="${base}"></label>`}<button class="go" id="fgo"></button>${registro&&html`<button type="button" class="link" id="fswap"></button>`}</form></main><main id="app" hidden class="${ancho?'ancho':''}"></main>`;
+  ${EDITABLE&&html`<label>Servidor de prueba<input id="fsrv" required autocapitalize="off" autocomplete="off" value="${base}"></label>`}<button class="go" id="fgo"></button>${registro&&html`<button type="button" class="link" id="fswap"></button>`}</form></main><main id="carga" hidden role="status"><p class="girando">Cargando tus datos…</p></main><main id="app" hidden class="${ancho?'ancho':''}"></main><main id="sug" hidden></main>`;
+  const ocultar=verClave($('fpass'));mascara($('fphone'));
   async function call(path,body){let r;
     try{r=await fetch(base+'/api/'+path,{method:body?'POST':'GET',headers:{'content-type':'application/json',...(token&&{authorization:'Bearer '+token})},body:body&&JSON.stringify(body),signal:AbortSignal.timeout(15000)})}
     catch{$('red').hidden=false;throw Error('No pudimos conectarnos. Revisá internet.')}
     $('red').hidden=true;const d=await r.json().catch(()=>({error:'El servidor no respondió bien.'}));
     if(r.status===401&&token){cerrar();throw Error(d.error)}if(!r.ok)throw Error(d.error);return d}
   function modo(){$('lname').hidden=!nuevo;$('fname').required=nuevo;$('ftit').textContent=nuevo?'Creá tu cuenta':'Ingresá';$('fgo').textContent=nuevo?'Crear cuenta':'Ingresar';$('fpass').autocomplete=nuevo?'new-password':'current-password';if(registro)$('fswap').textContent=nuevo?'Ya tengo cuenta':'Crear una cuenta nueva'}
-  function cerrar(){token=null;S=null;seq++;localStorage.removeItem(KEY);clearTimeout(t);$('app').hidden=$('salir').hidden=true;$('login').hidden=false}
-  function abrir(){$('login').hidden=true;$('app').hidden=$('salir').hidden=false;alEntrar?.(ctx)}
+  function cerrar(){token=null;S=null;seq++;localStorage.removeItem(KEY);clearTimeout(t);verSug=false;vista()}
+  function abrir(){vista();alEntrar?.(ctx)}
+  /** Decide qué pantalla se ve: ingreso, carga, sugerencias o la app. */
+  function vista(){$('login').hidden=!!token;$('menu').hidden=!token;$('carga').hidden=!token||!!S;$('app').hidden=!S||verSug;$('sug').hidden=!S||!verSug;
+    if(!S||rol==='admin')return;const L=S.suggestions??[],ult=L.findLast(m=>m.role==='admin')?.id??0,VK=KEY+'-visto-'+S.user.id;
+    if(verSug)localStorage.setItem(VK,ult);const nueva=ult>+(localStorage.getItem(VK)??0);
+    $('bsug').textContent=verSug?'Volver':nueva?'Sugerencias (1 nueva)':'Sugerencias';$('bsug').setAttribute('aria-pressed',verSug);
+    if(verSug)put($('sug'),html`<h2>Sugerencias</h2><p>Contanos qué mejorarías o qué te falta. Te responde soporte por acá.</p>${mensajes(L,rol,'Todavía no escribiste ninguna sugerencia.')}${escribir('sug','sugerencias',1000)}<p class="mut">Si es por un flete en curso, usá el chat de ese pedido.</p>`)}
   async function traer(){clearTimeout(t);if(!token)return;const n=++seq;
-    try{const d=await call('estado');if(n===seq){const antes=S;S=d;pintar(ctx,antes)}}catch(e){if(!S&&token)aviso(e.message)}
+    try{const d=await call('estado');if(n===seq){const antes=S;S=d;vista();pintar(ctx,antes)}}catch(e){if(!S&&token)aviso(e.message)}
     if(n===seq&&token)t=setTimeout(traer,document.hidden?15000:4000)}
   /** Ejecuta una acción, muestra el error si falla y actualiza la pantalla. */
-  async function hacer(boton,fn){if(boton?.disabled)return;if(boton)boton.disabled=true;let ok=true;try{await fn()}catch(e){ok=false;aviso(e.message)}finally{if(boton)boton.disabled=false}await traer();return ok}
+  async function hacer(boton,fn){if(boton?.disabled)return;if(boton){boton.disabled=true;boton.classList.add('girando');boton.setAttribute('aria-busy',true)}let ok=true;try{await fn()}catch(e){ok=false;aviso(e.message)}finally{if(boton){boton.disabled=false;boton.classList.remove('girando');boton.removeAttribute('aria-busy')}}await traer();return ok}
   const ctx={call,hacer,traer,get S(){return S},pintar:()=>S&&pintar(ctx,S)};
   if(registro)$('fswap').onclick=()=>{nuevo=!nuevo;modo()};
   $('salir').onclick=()=>{call('salir',{}).catch(()=>{});cerrar()};
-  $('fin').onsubmit=e=>{e.preventDefault();hacer($('fgo'),async()=>{if(EDITABLE)$('fsrv').value=servidor($('fsrv').value);const r=await call(nuevo?'registro':'ingreso',{role:rol,name:$('fname').value,phone:$('fphone').value,password:$('fpass').value});token=r.token;localStorage.setItem(KEY,token);$('fpass').value='';abrir()})};
-  document.addEventListener('submit',e=>{const f=e.target;if(!f.dataset.say)return;e.preventDefault();const i=f.querySelector('input'),v=i.value;hacer(f.querySelector('button'),async()=>{await call(`pedidos/${f.dataset.say}/mensajes`,{body:v});const x=$(i.id);if(x)x.value=''})});
+  if($('bsug'))$('bsug').onclick=()=>{verSug=!verSug;vista();scrollTo(0,0)};
+  // Mientras se conecta: botón girando, campos bloqueados y un aviso si demora.
+  $('fin').onsubmit=async e=>{e.preventDefault();if($('fgo').disabled)return;ocultar();const campos=[...$('fin').querySelectorAll('input,button')].filter(x=>x!==$('fgo'));
+    $('fgo').textContent='Conectando…';campos.forEach(x=>x.disabled=true);const lento=setTimeout(()=>$('fgo').textContent='Sigue conectando, esperá…',5000);
+    await hacer($('fgo'),async()=>{try{if(EDITABLE)$('fsrv').value=servidor($('fsrv').value);const r=await call(nuevo?'registro':'ingreso',{role:rol,name:$('fname').value,phone:$('fphone').value,password:$('fpass').value});token=r.token;localStorage.setItem(KEY,token);$('fpass').value='';abrir()}finally{clearTimeout(lento);campos.forEach(x=>x.disabled=false);modo()}})};
+  document.addEventListener('submit',e=>{const f=e.target;if(!f.dataset.url)return;e.preventDefault();const i=f.querySelector('input'),v=i.value;hacer(f.querySelector('button'),async()=>{await call(f.dataset.url,{body:v,...(f.dataset.para&&{user_id:+f.dataset.para})});const x=$(i.id);if(x)x.value=''})});
   document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(b)acciones[b.dataset.act](ctx,b)});
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)traer()});
   modo();if(token){abrir();traer()}
