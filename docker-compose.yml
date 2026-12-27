@@ -1,0 +1,28 @@
+# Entorno de prueba en tu computadora: docker compose up --build
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: fletes
+      POSTGRES_USER: fletes
+      POSTGRES_PASSWORD: solo-local
+    volumes:
+      - datos:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h localhost -U fletes"]
+      interval: 2s
+      retries: 30
+  servidor:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://fletes:solo-local@db:5432/fletes
+      # Crea cuentas de ejemplo con claves conocidas. Nunca activarlo en un servidor público.
+      DATOS_DE_PRUEBA: "true"
+    ports:
+      - "3000:3000"
+    restart: unless-stopped
+volumes:
+  datos:

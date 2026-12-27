@@ -1,0 +1,38 @@
+# Fletes: primera versión
+
+App del cliente, app del chofer y backoffice web para fletes en la Ciudad de Buenos Aires, sobre un mismo servidor.
+
+- `server/`: servidor Node 22 y base PostgreSQL. `schema.sql` se aplica solo al arrancar.
+- `web/cliente`, `web/chofer`, `web/admin`: las tres pantallas. También funcionan desde el navegador en `/cliente/`, `/chofer/` y `/admin/`.
+- `android/`: arma las dos apps Android con Capacitor a partir de `web/`.
+- `test/`: pruebas del servidor.
+
+## Probarlo rápido
+`docker compose up --build` levanta el servidor, la base y cuentas de ejemplo. Paso a paso para Windows, emulador y teléfono en [GUIA-WINDOWS.md](GUIA-WINDOWS.md).
+
+## Usarlo sin Docker
+1. Instalar Node 22 y PostgreSQL, y crear una base llamada `fletes`.
+2. Copiar `.env.example` como `.env` y completar la base, el celular y la clave del primer usuario del backoffice.
+3. `npm install` y después `node --env-file=.env server/index.js`.
+4. Abrir `http://localhost:3000/admin/`, cargar a los choferes y probar.
+
+## Publicarlo
+Cualquier servicio que acepte un `Dockerfile` y tenga PostgreSQL. Definir las variables de `.env.example`, con `TRUST_PROXY=1` si hay un proxy delante. La dirección pública tiene que ser https. Usar un solo servidor: el freno a los intentos de clave está en memoria.
+
+## Compilar las apps Android
+Requiere JDK 21 y el SDK de Android 36 (`ANDROID_HOME`).
+```
+cd android && npm install
+node armar.mjs https://direccion-del-servidor
+cd chofer/android && ./gradlew assembleDebug
+```
+Lo mismo en `cliente/android`. Con `node armar.mjs --prueba` se arman las apps de prueba, que aceptan http y dejan escribir la dirección del servidor. Para Google Play falta firmar la versión final. Los identificadores `ar.fletes.cliente` y `ar.fletes.chofer` son provisorios y no se pueden cambiar después de publicar.
+
+## Pruebas
+`TEST_DATABASE_URL=postgres://.../fletes_test npm test`. Borra por completo esa base: no usar la real.
+
+## Límites conocidos
+- La distancia y el precio se calculan entre los centros aproximados de los 48 barrios, no entre direcciones.
+- El aviso sonoro de pedidos nuevos funciona con la app abierta. Con la app cerrada hacen falta notificaciones push (Firebase).
+- El celular no se verifica por SMS y no hay recuperación de clave para clientes.
+- No hay GPS en vivo ni cobro dentro de la app.

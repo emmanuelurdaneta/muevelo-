@@ -1,0 +1,4 @@
+* text=auto eol=lf
+*.bat eol=crlf
+*.woff2 binary
+*.jar binary
