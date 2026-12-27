@@ -19,8 +19,14 @@ export const extras=t=>[VEHICULOS[t.vehicle],`unos ${t.km} km`,t.helper&&'con ay
 export const ruta=t=>html`<div class="route"><b>Retiro</b><span>${t.from_addr}, ${t.from_zone}</span><b>Entrega</b><span>${t.to_addr}, ${t.to_zone}</span></div>`;
 export const detalle=l=>l.map(x=>html`<div class="row mut"><span>${x[0]}</span><span>${money(x[1])}</span></div>`);
 export const pasos=t=>html`<ol>${ESTADOS.map((s,i)=>{const e=t.events.findLast(e=>e.status===i);return html`<li class="${i<=t.status?'ok':''}"><span>${s}</span><span>${i<=t.status&&e?hora(e.at):''}</span></li>`})}</ol>`;
+const num=n=>n.toLocaleString('es-AR',{maximumFractionDigits:1});
+/** Estrellas y viajes de una persona. */
+export const fama=r=>html`<span class="est">${r?.votes?html`<b aria-hidden="true">★</b> ${num(r.stars)} de 5`:'Sin calificaciones'}, ${r?.trips??0} ${r?.trips===1?'viaje':'viajes'}</span>`;
+export const foto=(key,nombre,cl='')=>key?html`<img class="foto ${cl}" src="${base}/foto/${key}.jpg" alt="Foto de ${nombre}">`:html`<span class="foto ${cl}" aria-hidden="true">${nombre.trim()[0].toUpperCase()}</span>`;
+export const calificar=()=>html`<div class="stars">${[1,2,3,4,5].map(k=>html`<button data-act="estrella" data-n="${k}" aria-label="${k} de 5">${k} <span aria-hidden="true">★</span></button>`)}</div>`;
 export const contacto=(n,tel,que)=>html`<div class="row"><b>${n}</b><span class="mut">${que}</span></div><div class="wrap"><a class="boton" href="tel:+549${tel}">Llamar</a><a class="boton" href="https://wa.me/549${tel}" target="_blank" rel="noopener">WhatsApp</a></div>`;
-export const mensajes=(L,rol,vacio)=>html`<div class="chat">${L.length?L.map(m=>html`<div class="msg ${m.role===rol?'me':''}"><small>${m.role==='admin'?'Soporte':m.name}, ${hora(m.at)}</small>${m.body}</div>`):html`<p class="mut">${vacio}</p>`}</div>`;
+/** "extra" agrega algo debajo de cada mensaje. */
+export const mensajes=(L,rol,vacio,extra=()=>'')=>html`<div class="chat">${L.length?L.map(m=>html`<div class="msg ${m.role===rol?'me':''}"><small>${m.role==='admin'?'Soporte':m.name}, ${hora(m.at)}</small>${m.body}</div>${extra(m)}`):html`<p class="mut">${vacio}</p>`}</div>`;
 /** Formulario de mensaje. "url" es a dónde se envía; "para" solo lo usa soporte en las sugerencias. */
 export const escribir=(id,url,max,para='')=>html`<form class="say" data-url="${url}" data-para="${para}"><input id="say${id}" aria-label="Mensaje" placeholder="Escribí un mensaje" maxlength="${max}" autocomplete="off" required><button>Enviar</button></form>`;
 export const chat=(t,rol,abierto=vivo(t))=>html`<h3>Chat del pedido</h3>${mensajes(t.messages,rol,'Sin mensajes. Lo leen el cliente, el chofer y soporte.')}${abierto&&escribir(t.id,`pedidos/${t.id}/mensajes`,500)}`;
@@ -56,12 +62,13 @@ let audio;addEventListener('pointerdown',()=>{try{audio??=new AudioContext();aud
 export function sonar(){navigator.vibrate?.([200,100,200]);if(!audio)return;for(const k of[0,.3]){const o=audio.createOscillator(),g=audio.createGain();o.frequency.value=880;g.gain.value=.2;o.connect(g).connect(audio.destination);o.start(audio.currentTime+k);o.stop(audio.currentTime+k+.18)}}
 
 /** Arma ingreso, sesión y actualización periódica; cada app aporta su pantalla. */
-export function app({rol,titulo,registro=false,ancho=false,pintar,acciones={},alEntrar}){
+export function app({rol,titulo,chapa,registro=false,ancho=false,pintar,acciones={},alEntrar}){
   const KEY='fletes-'+rol;let token=localStorage.getItem(KEY),S=null,seq=0,nuevo=false,t=0,verSug=false;
-  document.body.innerHTML=html`<div id="red" hidden role="alert">Sin conexión. Reintentando…</div><header class="top"><h1>${titulo}</h1><div class="wrap" id="menu" hidden>${rol!=='admin'&&html`<button id="bsug" aria-pressed="false">Sugerencias</button>`}<button id="salir">Salir</button></div></header>
+  document.body.className='r-'+rol;
+  document.body.innerHTML=html`<div id="red" hidden role="alert">Sin conexión. Reintentando…</div><header class="top"><h1>${titulo}${chapa&&html` <span class="rol">${chapa}</span>`}</h1><div class="wrap" id="menu" hidden>${rol!=='admin'&&html`<button id="bsug" aria-pressed="false">Sugerencias</button>`}<button id="salir">Salir</button></div></header>
   <main id="login"><form id="fin"><h2 id="ftit"></h2><label id="lname">Nombre<input id="fname" autocomplete="name" maxlength="80"></label>
   <label>Celular<input id="fphone" type="tel" autocomplete="tel" required placeholder="11 1234 5678"></label><label>Clave<input id="fpass" type="password" minlength="8" required></label>
-  ${EDITABLE&&html`<label>Servidor de prueba<input id="fsrv" required autocapitalize="off" autocomplete="off" value="${base}"></label>`}<button class="go" id="fgo"></button>${registro&&html`<button type="button" class="link" id="fswap"></button>`}</form></main><main id="carga" hidden role="status"><p class="girando">Cargando tus datos…</p></main><main id="app" hidden class="${ancho?'ancho':''}"></main><main id="sug" hidden></main>`;
+  ${EDITABLE&&html`<label>Servidor de prueba<input id="fsrv" required autocapitalize="off" autocomplete="off" value="${base}"></label>`}<button class="go" id="fgo"></button>${registro&&html`<button type="button" class="link" id="fswap"></button>`}</form></main><main id="carga" hidden role="status"><p class="girando">Cargando tus datos…</p></main><main id="app" hidden class="${ancho?'ancho':''}"></main><main id="sug" hidden></main><nav class="abajo" id="abajo" hidden></nav>`;
   const ocultar=verClave($('fpass'));mascara($('fphone'));
   async function call(path,body){let r;
     try{r=await fetch(base+'/api/'+path,{method:body?'POST':'GET',headers:{'content-type':'application/json',...(token&&{authorization:'Bearer '+token})},body:body&&JSON.stringify(body),signal:AbortSignal.timeout(15000)})}
@@ -72,7 +79,7 @@ export function app({rol,titulo,registro=false,ancho=false,pintar,acciones={},al
   function cerrar(){token=null;S=null;seq++;localStorage.removeItem(KEY);clearTimeout(t);verSug=false;vista()}
   function abrir(){vista();alEntrar?.(ctx)}
   /** Decide qué pantalla se ve: ingreso, carga, sugerencias o la app. */
-  function vista(){$('login').hidden=!!token;$('menu').hidden=!token;$('carga').hidden=!token||!!S;$('app').hidden=!S||verSug;$('sug').hidden=!S||!verSug;
+  function vista(){$('login').hidden=!!token;$('menu').hidden=!token;$('carga').hidden=!token||!!S;$('app').hidden=!S||verSug;$('sug').hidden=!S||!verSug;$('abajo').hidden=rol!=='chofer'||!S||verSug;
     if(!S||rol==='admin')return;const L=S.suggestions??[],ult=L.findLast(m=>m.role==='admin')?.id??0,VK=KEY+'-visto-'+S.user.id;
     if(verSug)localStorage.setItem(VK,ult);const nueva=ult>+(localStorage.getItem(VK)??0);
     $('bsug').textContent=verSug?'Volver':nueva?'Sugerencias (1 nueva)':'Sugerencias';$('bsug').setAttribute('aria-pressed',verSug);
@@ -82,7 +89,7 @@ export function app({rol,titulo,registro=false,ancho=false,pintar,acciones={},al
     if(n===seq&&token)t=setTimeout(traer,document.hidden?15000:4000)}
   /** Ejecuta una acción, muestra el error si falla y actualiza la pantalla. */
   async function hacer(boton,fn){if(boton?.disabled)return;if(boton){boton.disabled=true;boton.classList.add('girando');boton.setAttribute('aria-busy',true)}let ok=true;try{await fn()}catch(e){ok=false;aviso(e.message)}finally{if(boton){boton.disabled=false;boton.classList.remove('girando');boton.removeAttribute('aria-busy')}}await traer();return ok}
-  const ctx={call,hacer,traer,get S(){return S},pintar:()=>S&&pintar(ctx,S)};
+  const ctx={call,hacer,traer,get dentro(){return!!token},get S(){return S},pintar:()=>S&&pintar(ctx,S)};
   if(registro)$('fswap').onclick=()=>{nuevo=!nuevo;modo()};
   $('salir').onclick=()=>{call('salir',{}).catch(()=>{});cerrar()};
   if($('bsug'))$('bsug').onclick=()=>{verSug=!verSug;vista();scrollTo(0,0)};

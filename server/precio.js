@@ -58,8 +58,9 @@ export function distancia(a,b){
   const y=(p[0]-q[0])*111,x=(p[1]-q[1])*91.4;
   return Math.max(1,Math.round(Math.hypot(x,y)*1.35));
 }
-export function cotizar(p,t){
-  const km=distancia(p.from_zone,p.to_zone),extra=Math.max(0,km-t.incluidos);
+/** "km" es la distancia real si se ubicaron las dos direcciones; si no, se estima entre barrios. */
+export function cotizar(p,t,km=distancia(p.from_zone,p.to_zone)){
+  const extra=Math.max(0,km-t.incluidos);
   const lines=[[`${VEHICULOS[p.vehicle]} (hasta ${t.incluidos} km)`,t['base'+p.vehicle]]];
   if(extra)lines.push([`${extra} km extra`,extra*t.km]);
   if(p.helper)lines.push(['Ayudante',t.ayudante]);

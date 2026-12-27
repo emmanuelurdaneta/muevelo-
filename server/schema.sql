@@ -41,3 +41,18 @@ create table if not exists suggestions(
   id bigint generated always as identity primary key, user_id bigint not null references users on delete cascade,
   author_id bigint not null references users, body text not null, at timestamptz not null default now());
 create index if not exists suggestions_user on suggestions(user_id,id);
+-- Tickets: tablero interno de mejoras. suggestion_id es el mensaje que lo originó, si hubo uno.
+create table if not exists tickets(
+  id bigint generated always as identity primary key, title text not null, detail text not null default '',
+  kind text not null, area text not null, priority text not null, status text not null default 'Nuevo',
+  suggestion_id bigint references suggestions on delete set null,
+  created_at timestamptz not null default now(), updated_at timestamptz not null default now());
+-- Foto del chofer. "key" es una dirección imposible de adivinar, para poder mostrarla en un <img>.
+create table if not exists photos(user_id bigint primary key references users on delete cascade, key text not null unique, data bytea not null);
+-- Mapa: puntos y recorrido del flete, y última ubicación del chofer (solo mientras tiene un flete en curso).
+alter table trips add column if not exists from_lat float8, add column if not exists from_lon float8, add column if not exists to_lat float8, add column if not exists to_lon float8,
+  add column if not exists route jsonb, add column if not exists approach jsonb, add column if not exists client_stars smallint check(client_stars between 1 and 5);
+alter table users add column if not exists lat float8, add column if not exists lon float8, add column if not exists loc_at timestamptz;
+create or replace view reputation as select u.id user_id,count(t.id) trips,
+  avg(case u.role when 'chofer' then t.stars else t.client_stars end)::float8 stars,count(case u.role when 'chofer' then t.stars else t.client_stars end) votes
+  from users u left join trips t on t.status=5 and t.cancelled_by is null and((u.role='chofer' and t.driver_id=u.id)or(u.role='cliente' and t.client_id=u.id)) group by u.id;
