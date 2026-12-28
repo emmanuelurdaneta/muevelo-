@@ -18,7 +18,7 @@
 | Chofer 2 (camión chico) | 11 0000 0002 | prueba123 |
 | Cliente | 11 0000 0003 | prueba123 |
 
-Para apagar: `Ctrl+C`. Los datos quedan guardados. Para borrarlos y empezar de cero: `docker compose down -v`.
+Para apagar: `Ctrl+C`. Los datos quedan guardados. No uses `docker compose down -v` ni "Clean / Purge data" en Docker Desktop: borran la base entera.
 
 Estas claves son públicas: usá este modo solo en tu red de casa y sin datos reales.
 
@@ -26,6 +26,16 @@ Estas claves son públicas: usá este modo solo en tu red de casa y sin datos re
 1. Bajá los cambios en la misma carpeta: `git pull` si la clonaste, o descomprimí el zip nuevo encima.
 2. Ejecutá otra vez `docker compose up --build`. Las cuentas y los pedidos se conservan.
 3. Instalá los APK nuevos encima de los anteriores, sin desinstalar.
+
+### Copias de seguridad
+Con Docker abierto, cada día se guarda una copia de la base en la carpeta `fletes-respaldos`, al lado de la del proyecto. Hay un archivo por día del mes, así que queda alrededor de un mes de copias. Tienen datos personales y no están cifradas: no las compartas ni las subas a GitHub. Si se rompe el disco se pierden junto con la base, así que conviene pasar alguna a un pendrive.
+
+Para volver a una copia, desde la carpeta del proyecto y cambiando el día. Se carga en una base aparte, sin tocar la actual:
+```
+docker compose exec respaldo createdb fletes_dia28
+docker compose exec respaldo pg_restore -d fletes_dia28 /respaldos/fletes-dia-28.dump
+```
+Después agregá la línea `BASE=fletes_dia28` al archivo `.env` de esa carpeta (crealo si no existe) y ejecutá `docker compose up -d`. Para volver a la base anterior, sacá esa línea y repetí el último comando.
 
 ## 2. Tu Android
 1. Pasá `fletes-cliente-prueba.apk` y `fletes-chofer-prueba.apk` al teléfono, por cable o por Drive, y abrilos. Android va a pedir permiso para instalar apps de ese origen.
