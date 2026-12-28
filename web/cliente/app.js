@@ -2,26 +2,51 @@ import {$,html,put,app,money,vivo,estado,cuando,extras,ruta,detalle,pasos,contac
 import {crearMapa,deFlete} from '../comun/mapa.js';
 const mapaPedido=crearMapa(),mapaViaje=crearMapa();
 let sel=null,pidiendo=false,cot=null,n=0;
-const datos=()=>({from_zone:$('fz').value,to_zone:$('tz').value,from_addr:$('fa').value,to_addr:$('ta').value,items:$('it').value,vehicle:+$('ve').value,helper:$('he').checked,floors:+$('fl').value||0,pay:$('pa').value,day:$('dw').value?$('dy').value:null,slot:$('dw').value||null});
+// Barrio elegido a mano: solo se pide si no se ubicó la dirección.
+const LADOS={from:['fa','fb','fz','fu','Desde'],to:['ta','tb','tz','tu','Hasta']};
+const datos=()=>({...Object.fromEntries(Object.entries(LADOS).flatMap(([k,[a,,z,u]])=>[[k+'_addr',$(a).value],[k+'_zone',$(z).parentElement.hidden?null:$(z).value||null],[k+'_unit',$(u).value]])),items:$('it').value,vehicle:+$('ve').value,helper:$('he').checked,floors:+$('fl').value||0,pay:$('pa').value,day:$('dw').value?$('dy').value:null,slot:$('dw').value||null});
 async function cotizar(c){const k=++n;cot=null;$('ok').disabled=true;$('ok').classList.add('girando');
-  try{const d=datos(),q=await c.call('cotizar',d);if(k!==n)return;cot=q;$('ok').classList.remove('girando');
-    const falta=[['from','retiro'],['to','entrega']].filter(([x])=>d[x+'_addr'].trim()&&!q[x]).map(x=>x[1]);
-    put($('dm'),html`${falta.length>0&&html`<p class="bad">No ubicamos la dirección de ${falta.join(' ni la de ')} en ese barrio. Revisá calle y número. Si está bien, podés pedir igual: el precio se calcula entre barrios.</p>`}<div data-mapa></div>${q.from&&q.to&&html`<p class="mut">${q.from.nombre} a ${q.to.nombre}: ${q.km} km${q.min?`, unos ${q.min} minutos sin tránsito`:''}.</p>`}`);
-    mapaPedido($('dm'),{clave:JSON.stringify([q.from,q.to]),retiro:q.from,entrega:q.to,linea:q.route});put($('q'),html`${detalle(q.lines)}<div class="row"><b>Precio total</b><span class="big">${money(q.total)}</span></div><p class="mut">Le pagás directo al chofer.</p>`);$('ok').disabled=false}
+  try{const d=datos(),q=await c.call('cotizar',d);if(k!==n)return;$('ok').classList.remove('girando');
+    for(const[x,[a,b,z]]of Object.entries(LADOS)){const p=q[x],escrita=d[x+'_addr'].trim();
+      if(p&&$(a).value===d[x+'_addr'])$(a).value=p.nombre;$(z).parentElement.hidden=!!p||!escrita;
+      $(b).textContent=p?'Barrio: '+p.zona:escrita?'No la encontramos en la Ciudad. Elegila de la lista, o indicá el barrio y seguí igual.':'';$(b).classList.toggle('bad',!p)}
+    const ambas=q.from&&q.to;put($('dm'),html`${ambas&&html`<div class="box row"><b>${q.route?'Distancia':'Distancia aproximada'}</b><span><span class="big">${q.km} km</span>${q.min&&html`<br><span class="mut">Unos ${q.min} minutos sin tránsito</span>`}</span></div>`}<div data-mapa></div>`);
+    mapaPedido($('dm'),{clave:JSON.stringify([q.from,q.to]),retiro:q.from,entrega:q.to,linea:q.route});
+    if(q.total===null)return put($('q'),html`<p class="mut">Completá "Desde" y "Hasta" para ver los kilómetros y el precio.</p>`);
+    cot=q;put($('q'),html`${detalle(q.lines)}<div class="row"><b>Precio total</b><span class="big">${money(q.total)}</span></div><p class="mut">Le pagás directo al chofer.</p>`);$('ok').disabled=false}
   catch(e){if(k!==n)return;$('ok').classList.remove('girando');put($('q'),html`<p class="bad">${e.message}</p>`)}}
+/** Sugiere direcciones debajo del campo mientras se escribe. Se eligen tocando o con las flechas y Enter. */
+function sugerir(c,i,listo){const l=$(i.id+'-l');let L=[],foco=-1,t=0,k=0;
+  const cerrar=()=>{k++;clearTimeout(t);L=[];ver()};
+  const ver=()=>{foco=Math.min(foco,L.length-1);l.hidden=!L.length;i.setAttribute('aria-expanded',!!L.length);i.setAttribute('aria-activedescendant',foco<0?'':`${i.id}-${foco}`);
+    put(l,html`${L.map((x,j)=>html`<li role="option" id="${i.id}-${j}" data-j="${j}" aria-selected="${j===foco}">${x.texto}${!x.completa&&html` <span class="mut">y la altura</span>`}</li>`)}`)};
+  const elegir=x=>{cerrar();i.value=x.texto+(x.completa?'':' ');i.focus();if(x.completa)listo()};
+  i.addEventListener('input',()=>{clearTimeout(t);const m=++k,q=i.value;foco=-1;if(q.trim().length<3)return cerrar();
+    t=setTimeout(async()=>{try{const r=await c.call('direcciones',{q});if(m!==k)return;L=r.sugerencias;
+      // Escribió la dirección entera: se toma sin pedirle que la elija.
+      if(L.length===1&&L[0].completa&&L[0].texto===q.trim()){L=[];listo()}ver()}catch{}},300)});
+  i.addEventListener('keydown',e=>{if(!L.length)return;if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();foco=(foco+(e.key==='ArrowDown'?1:-1)+L.length)%L.length;ver()}
+    else if(e.key==='Enter'){e.preventDefault();elegir(L[Math.max(foco,0)])}else if(e.key==='Escape')cerrar()});
+  l.addEventListener('pointerdown',e=>e.preventDefault()); // no saca el cursor del campo
+  l.addEventListener('mousedown',e=>e.preventDefault());
+  l.addEventListener('click',e=>{const o=e.target.closest('[data-j]');if(o)elegir(L[o.dataset.j])});
+  i.addEventListener('blur',cerrar)}
 async function entrar(c){
-  if(!$('nuevo'))$('app').innerHTML=html`<section id="nuevo" hidden><form id="fp"><h2>Pedí tu flete</h2><div class="two"><label>Desde<select id="fz"></select></label><label>Hasta<select id="tz"></select></label></div>
-  <label>Dirección de retiro<input id="fa" required maxlength="120" placeholder="Calle, número, piso"></label><label>Dirección de entrega<input id="ta" required maxlength="120" placeholder="Calle, número, piso"></label>
+  if(!$('nuevo'))$('app').innerHTML=html`<section id="nuevo" hidden><form id="fp"><h2>Pedí tu flete</h2>
+  ${Object.values(LADOS).map(([a,b,z,u,t])=>html`<div class="lado"><div class="dir"><label>${t}<input id="${a}" required maxlength="120" placeholder="Calle y altura" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="${a}-l" aria-describedby="${b}"></label><ul id="${a}-l" class="sugs" role="listbox" aria-label="Direcciones sugeridas" hidden></ul></div>
+  <label>Piso o depto<input id="${u}" maxlength="40" placeholder="Opcional" autocomplete="off"></label><p id="${b}" class="mut" role="status"></p><label hidden>Barrio<select id="${z}"></select></label></div>`)}
+  <div id="dm" class="pila"></div>
   <label>Qué llevamos<textarea id="it" rows="3" required maxlength="300" placeholder="Por ejemplo: heladera, mesa y 6 cajas"></textarea></label>
   <label>Vehículo<select id="ve">${VEHICULOS.map((v,i)=>html`<option value="${i}">${v}</option>`)}</select></label>
   <div class="two"><label>Cuándo<select id="dw"><option value="">Lo antes posible</option><option value="mañana">Un día a la mañana</option><option value="tarde">Un día a la tarde</option></select></label><label id="ld" hidden>Día<input type="date" id="dy"></label></div>
   <div class="two"><label>Pisos por escalera<input id="fl" type="number" min="0" max="20" value="0" inputmode="numeric"></label><label>Pago<select id="pa"><option>Efectivo</option><option>Transferencia</option></select></label></div>
-  <div id="dm" class="pila"></div><label class="check"><input type="checkbox" id="he">Sumar un ayudante</label><div class="box" id="q"></div><button class="go" id="ok">Confirmar pedido</button></form></section><section id="ver" class="pila"></section>`;
-  try{const z=await c.call('zonas');for(const i of['fz','tz'])put($(i),z.zones.map(x=>String(html`<option>${x}</option>`)).join(''));$('tz').selectedIndex=1;$('dy').min=z.today}catch(e){aviso(e.message);setTimeout(()=>entrar(c),5000);return}
-  $('fp').oninput=e=>{$('ld').hidden=!$('dw').value;$('dy').required=!!$('dw').value;if(['fz','tz','ve','he','fl'].includes(e.target.id))cotizar(c)};
-  // Las direcciones se buscan al terminar de escribirlas, no con cada letra.
+  <label class="check"><input type="checkbox" id="he">Sumar un ayudante</label><div class="box" id="q"></div><button class="go" id="ok">Confirmar pedido</button></form></section><section id="ver" class="pila"></section>`;
+  try{const z=await c.call('zonas');for(const i of['fz','tz'])put($(i),html`<option value="">Elegí el barrio</option>${z.zones.map(x=>html`<option>${x}</option>`)}`);$('dy').min=z.today}catch(e){aviso(e.message);setTimeout(()=>entrar(c),5000);return}
+  for(const i of['fa','ta'])sugerir(c,$(i),()=>cotizar(c));
+  // Al cambiar una dirección el precio anterior ya no vale.
+  $('fp').oninput=e=>{const x=e.target.id;$('ld').hidden=!$('dw').value;$('dy').required=!!$('dw').value;if(['fz','tz','ve','he','fl'].includes(x))cotizar(c);else if(['fa','ta'].includes(x)){n++;cot=null;$('ok').disabled=true;$('ok').classList.remove('girando')}};
   $('fp').onchange=e=>{if(['fa','ta'].includes(e.target.id))cotizar(c)};
-  $('fp').onsubmit=async e=>{e.preventDefault();if(!cot)return;const bien=await c.hacer($('ok'),async()=>{sel=(await c.call('pedidos',{...datos(),total:cot.total})).id;pidiendo=false;$('it').value=''});if(bien)scrollTo(0,0);else cotizar(c)};
+  $('fp').onsubmit=async e=>{e.preventDefault();if(!cot)return;const bien=await c.hacer($('ok'),async()=>{sel=(await c.call('pedidos',{...datos(),total:cot.total})).id;pidiendo=false;for(const x of['it','fa','ta','fu','tu'])$(x).value=''});if(bien)scrollTo(0,0);cotizar(c)};
   cotizar(c)}
 const hace=d=>{const m=Math.round((Date.now()-new Date(d))/60e3);return m<1?'menos de un minuto':m===1?'1 minuto':m+' minutos'};
 function pintar(c){ver(c);const t=c.S.trips.find(x=>x.id===sel);mapaViaje($('ver'),$('nuevo')?.hidden&&t&&!t.cancelled_by?deFlete(t):null)}

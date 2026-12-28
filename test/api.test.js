@@ -2,6 +2,8 @@ import test,{before,after} from 'node:test';
 import assert from 'node:assert/strict';
 import pg from 'pg';
 import {createApp,primerAdmin,phone} from '../server/app.js';
+import {crearGeo,sinPiso,lindo} from '../server/geo.js';
+import http from 'node:http';
 const db=new pg.Pool({connectionString:process.env.TEST_DATABASE_URL??'postgres:///fletes_test'});
 let app,base,cli,cli2,ch1,ch2,adm;const ids={};
 const call=async(token,path,body)=>{const r=await fetch(base+path,{method:body?'POST':'GET',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:body&&JSON.stringify(body)});return{code:r.status,...await r.json()}};
@@ -9,8 +11,8 @@ const pedido={from_zone:'Caballito',to_zone:'Palermo',from_addr:'Calle 1',to_add
 const pedir=async(t,x={})=>{const p={...pedido,...x};const q=await call(t,'/api/cotizar',p);return call(t,'/api/pedidos',{...p,total:q.total})};
 before(async()=>{
   await db.query('drop schema public cascade;create schema public');
-  const P={'corrientes 1234':{lat:-34.6038,lon:-58.3841,nombre:'AV CORRIENTES 1234'},'santa fe 3200':{lat:-34.5885,lon:-58.4105,nombre:'AV SANTA FE 3200'}};
-  app=await createApp(db,{geo:{ubicar:async d=>P[d.toLowerCase()]??null,ruta:async()=>({km:12.4,min:30,linea:[[-34.6,-58.38],[-34.59,-58.41]]})}});await new Promise(r=>app.listen(0,r));base='http://localhost:'+app.address().port;
+  const P={'corrientes 1234':{lat:-34.6038,lon:-58.3841,nombre:'Corrientes Av. 1234',zona:'San Nicolás'},'santa fe 3200':{lat:-34.5885,lon:-58.4105,nombre:'Santa Fe Av. 3200',zona:'Palermo'}};
+  app=await createApp(db,{geo:{sugerir:async()=>[{texto:'Corrientes Av.',completa:false}],ubicar:async d=>P[d.toLowerCase()]??null,ruta:async()=>({km:12.4,min:30,linea:[[-34.6,-58.38],[-34.59,-58.41]]})}});await new Promise(r=>app.listen(0,r));base='http://localhost:'+app.address().port;
   await primerAdmin(db,'1100000000','clave-admin');
   adm=(await call('','/api/ingreso',{role:'admin',phone:'1100000000',password:'clave-admin'})).token;
   for(const[k,v,ph]of[['a',0,'1100000001'],['b',1,'1100000002']])ids[k]=(await call(adm,'/api/choferes',{name:'Chofer '+k,phone:ph,vehicle:v,plate:'aa000aa',password:'clave-chofer'})).id;
@@ -96,6 +98,22 @@ test('mapa: precio por recorrido real y ubicación del chofer',async()=>{
   for(const from of[2,3,4])await call(ch1,`/api/pedidos/${id}/avanzar`,{from});assert.equal((await db.query('select lat from users where id=$1',[ids.a])).rows[0].lat,null);
   assert.equal((await call(ch1,`/api/pedidos/${id}/calificar`,{stars:4})).code,200);assert.equal((await call(ch1,`/api/pedidos/${id}/calificar`,{stars:1})).code,409);
   assert.deepEqual((await call(cli,'/api/estado')).user.rep,{trips:2,stars:4,votes:1});assert.deepEqual((await call(ch1,'/api/estado')).user.rep,{trips:2,stars:5,votes:1})});
+test('direcciones: sugerencias, barrio automático y respaldo',async()=>{
+  assert.equal(sinPiso('Corrientes 1234, 3B, timbre 2'),'Corrientes 1234');assert.equal(sinPiso('González, Joaquín V. 1200'),'González, Joaquín V. 1200');assert.equal(lindo('25 DE MAYO 300, CABA, CABA'),'25 de Mayo 300');
+  let caido=false;const f=(direccion,x,y,cod_partido='caba')=>({direccion,cod_partido,...(x&&{coordenadas:{x,y}})});
+  const s=http.createServer((q,r)=>{const u=new URL(q.url,'http://x'),d=u.searchParams.get('direccion');if(caido&&!u.pathname.startsWith('/g/')){r.statusCode=503;return r.end('{}')}
+    r.end(JSON.stringify(u.pathname==='/datos_utiles'?{barrio:u.searchParams.get('x')==='-58.46'?'Nuñez':'San Nicolas'}:u.pathname.startsWith('/g/')?{direcciones:[{nomenclatura:'AV RIVADAVIA 100, CABA',ubicacion:{lat:-34.608,lon:-58.371}}]}
+      :{direccionesNormalizadas:d==='corri, caba'?[f('CORRIENTES AV., CABA, CABA'),f('Corrientes, Campana',0,0,'campana')]:d==='cuba 100, caba'?[f('CUBA 100, CABA','-58.46','-34.545'),f('CUBA PJE. 100, CABA','-58.38','-34.6')]:d==='cub 100, caba'?[f('CUBA 100, CABA','-58.46','-34.545'),f('CUBAS 100, CABA','-58.5','-34.6')]:[]}))}).listen(0);
+  await new Promise(r=>s.once('listening',r));const b='http://localhost:'+s.address().port,g=crearGeo({usig:b,datos:b,georef:b+'/g',osrm:b,pausa:0});
+  assert.deepEqual(await g.sugerir('corri'),[{texto:'Corrientes Av.',completa:false}]);assert.deepEqual(await g.sugerir('co'),[]);
+  assert.deepEqual(await g.ubicar('cuba 100, 2A'),{nombre:'Cuba 100',lat:-34.545,lon:-58.46,zona:'Núñez'});assert.equal(await g.ubicar('cub 100'),null,'ambigua');assert.equal((await g.ubicar('cub 100','Núñez')).nombre,'Cuba 100');
+  caido=true;assert.deepEqual(await g.ubicar('rivadavia 100'),{lat:-34.608,lon:-58.371,nombre:'Av Rivadavia 100',zona:'Puerto Madero'});s.closeAllConnections();s.close();
+  // sin barrio: lo completa la dirección, o se pide
+  const p={...pedido,from_zone:null,to_zone:null,from_addr:'Corrientes 1234',to_addr:'Santa Fe 3200',from_unit:'3B'},q=await call(cli2,'/api/cotizar',p);assert.equal(q.km,12);assert.equal(q.from.zona,'San Nicolás');
+  assert.equal((await call(cli2,'/api/cotizar',{...p,to_addr:''})).total,null);assert.equal((await call(cli2,'/api/pedidos',{...p,to_addr:'Nada 1',total:1})).code,400);
+  assert.equal((await call(cli2,'/api/direcciones',{q:'corri'})).sugerencias.length,1);assert.equal((await call(ch1,'/api/direcciones',{q:'corri'})).code,403);
+  const{id}=await call(cli2,'/api/pedidos',{...p,total:q.total}),t=(await call(cli2,'/api/estado')).trips.find(t=>t.id===id);assert.deepEqual([t.from_addr,t.from_zone,t.to_addr,t.to_zone],['Corrientes 1234, 3B','San Nicolás','Santa Fe 3200','Palermo']);
+  await call(cli2,`/api/pedidos/${id}/cancelar`,{})});
 test('foto del chofer',async()=>{
   assert.equal((await call(ch1,'/api/foto',{data:Buffer.from('<svg>'.repeat(50)).toString('base64')})).code,400);assert.equal((await call(cli,'/api/foto',{data:''})).code,403);
   const jpg=Buffer.concat([Buffer.from([0xff,0xd8,0xff]),Buffer.alloc(90000)]);assert.equal((await call(ch1,'/api/foto',{data:jpg.toString('base64')})).code,200);

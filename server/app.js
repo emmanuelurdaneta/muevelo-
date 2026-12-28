@@ -39,7 +39,9 @@ const hoy=()=>new Date().toLocaleDateString('en-CA',{timeZone:'America/Argentina
 const fecha=(v,name)=>{if(!/^\d{4}-\d\d-\d\d$/.test(v??'')||Number.isNaN(Date.parse(v))||new Date(v).toISOString().slice(0,10)!==v)no(400,`${name}: fecha no válida.`);return v};
 
 function leerPedido(b){
-  const p={from_zone:pick(b.from_zone,Object.keys(ZONAS),'Barrio de retiro'),to_zone:pick(b.to_zone,Object.keys(ZONAS),'Barrio de entrega'),
+  // El barrio sale de la dirección; solo llega elegido a mano si no se la pudo ubicar.
+  const barrio=(v,n)=>v?pick(v,Object.keys(ZONAS),n):null;
+  const p={from_zone:barrio(b.from_zone,'Barrio de retiro'),to_zone:barrio(b.to_zone,'Barrio de entrega'),
     vehicle:int(b.vehicle,'Vehículo',0,1),helper:b.helper===true,floors:int(b.floors??0,'Pisos',0,20)};
   return p;
 }
@@ -159,11 +161,12 @@ export async function createApp(db,{trustProxy=0,geo=crearGeo()}={}){
     await c.query('update trips set driver_id=$2,status=1 where id=$1',[t.id,d.id]);
     await evento(c,t.id,1,by,'Chofer: '+d.name)}
 
-  /** Ubica las dos direcciones y el recorrido. Si algo falla, el pedido sigue y el precio se estima entre barrios. */
+  /** Ubica las dos direcciones, completa sus barrios en "p" y busca el recorrido. Si algo falla, el pedido sigue y el precio se estima entre barrios. */
   async function trazar(b,p,u){const r={from:null,to:null,ruta:null,km:undefined};
     const dir=k=>typeof b[k]==='string'&&b[k].trim()&&b[k].length<=120;if(!dir('from_addr')&&!dir('to_addr'))return r;
     limit('geo'+u.id,150);
     try{r.from=dir('from_addr')?await geo.ubicar(b.from_addr,p.from_zone):null;r.to=dir('to_addr')?await geo.ubicar(b.to_addr,p.to_zone):null;
+      for(const k of['from','to'])if(r[k]?.zona)p[k+'_zone']=r[k].zona;
       if(r.from&&r.to){r.km=Math.max(1,Math.round(recta(r.from,r.to)*1.35));r.ruta=await geo.ruta(r.from,r.to);if(r.ruta)r.km=Math.max(1,Math.round(r.ruta.km))}
     }catch(e){console.error('Mapa:',e.message)}
     return r}
@@ -185,12 +188,14 @@ export async function createApp(db,{trustProxy=0,geo=crearGeo()}={}){
     if(!await checkPass(String(b.current??'').slice(0,100),u.pass))no(401,'La clave actual no coincide.');
     await db.query('update users set pass=$2 where id=$1',[u.id,await hashPass(pass(b.password))]);
     await db.query('delete from sessions where user_id=$1 and token_hash<>$2',[u.id,sha(token)]);return{}}],
-  ['POST','/api/cotizar','cliente',async({b,u})=>{const p=leerPedido(b),g=await trazar(b,p,u);return{...cotizar(p,await tarifas(),g.km),from:g.from,to:g.to,route:g.ruta?.linea??null,min:g.ruta?.min??null}}],
+  ['POST','/api/direcciones','cliente',async({b,u})=>{limit('dir'+u.id,400);return{sugerencias:await geo.sugerir(text(b.q,'Dirección',120)).catch(e=>{console.error('Direcciones:',e.message);return[]})}}],
+  ['POST','/api/cotizar','cliente',async({b,u})=>{const p=leerPedido(b),g=await trazar(b,p,u);return{...(p.from_zone&&p.to_zone?cotizar(p,await tarifas(),g.km):{total:null}),from:g.from,to:g.to,route:g.ruta?.linea??null,min:g.ruta?.min??null}}],
   ['POST','/api/pedidos','cliente',async({u,b})=>{
-    const p=leerPedido(b),fa=text(b.from_addr,'Dirección de retiro',120),ta=text(b.to_addr,'Dirección de entrega',120),it=text(b.items,'Qué llevamos',300),pay=pick(b.pay,PAGOS,'Pago');
+    const p=leerPedido(b),piso=v=>v?', '+text(v,'Piso o depto',40):'',fa=text(b.from_addr,'Desde',120)+piso(b.from_unit),ta=text(b.to_addr,'Hasta',120)+piso(b.to_unit),it=text(b.items,'Qué llevamos',300),pay=pick(b.pay,PAGOS,'Pago');
     const day=b.day?fecha(b.day,'Día'):null,slot=day?pick(b.slot,FRANJAS,'Horario'):null;
     if(day&&day<hoy())no(400,'El día ya pasó.');
-    const r=await tarifas(),g=await trazar(b,p,u),q=cotizar(p,r,g.km);
+    const r=await tarifas(),g=await trazar(b,p,u);if(!p.from_zone||!p.to_zone)no(400,'No ubicamos una de las direcciones. Elegila de la lista o indicá el barrio.');
+    const q=cotizar(p,r,g.km);
     // Si cambiaron las tarifas mientras completaba el pedido, tiene que ver el precio nuevo antes de confirmar.
     if(b.total!==q.total)no(409,'El precio se actualizó. Revisalo y confirmá de nuevo.');
     return tx(async c=>{

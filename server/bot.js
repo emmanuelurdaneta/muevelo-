@@ -4,7 +4,7 @@ export const FAQS=[
 ['Cliente','¿Cómo se calcula el precio?','precio, cuesta, cuanto sale, tarifa, caro, cobran','{tarifas}'],
 ['Cliente','¿Cómo pago?','pago, pagar, efectivo, transferencia, tarjeta, mercado pago','Le pagás directo al chofer, en efectivo o por transferencia, según lo que elegiste al pedir. La app no cobra.'],
 ['Cliente','¿Puedo cambiar un pedido?','cambiar, modificar, editar, me equivoque','Un pedido creado no se puede modificar. Si el chofer todavía no salió, escribime "cancelar" y hacé uno nuevo.'],
-['Cliente','No encuentra mi dirección','direccion, no ubica, no encuentra, barrio, mapa','Revisá que el barrio sea el correcto y escribí calle y número, por ejemplo "Corrientes 1234". Si igual no aparece, podés pedir lo mismo: el precio se calcula entre barrios.'],
+['Cliente','No encuentra mi dirección','direccion, no ubica, no encuentra, barrio, mapa','Escribí calle y altura, por ejemplo "Corrientes 1234", y elegila de la lista. Por ahora solo llegamos a direcciones de la Ciudad. Si igual no aparece, elegí el barrio y pedí lo mismo.'],
 ['Chofer','¿Por qué no me llegan pedidos?','no me llegan, no llega, no recibo, no aparecen, sin pedidos','Fijate que diga "Disponible" en la pantalla Pedidos y dejá la app abierta. Solo ves los pedidos que entran en tu vehículo.'],
 ['Chofer','¿Cuándo y cómo cobro?','cobro, cobrar, pago, pagan, comision, ganancia','El cliente te paga directo al entregar, en efectivo o por transferencia. La comisión actual es del {comision} %.'],
 ['Chofer','¿Cómo comparto mi ubicación?','ubicacion, gps, mapa','Abrí el flete en curso y tocá "Activar" debajo del mapa. Se comparte con la app abierta, y el cliente la ve desde que salís hasta que entregás.'],

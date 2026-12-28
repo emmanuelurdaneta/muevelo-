@@ -32,7 +32,7 @@ Lo mismo en `cliente/android`. Con `node armar.mjs --prueba` se arman las apps d
 `TEST_DATABASE_URL=postgres://.../fletes_test npm test`. Borra por completo esa base: no usar la real.
 
 ## Mapa
-Usa servicios gratuitos, sin claves: mapa de OpenStreetMap, direcciones de Georef (Estado argentino) y recorridos del servidor público de OSRM. El servidor les envía las direcciones y coordenadas de cada pedido. Sirven para probar; OpenStreetMap y OSRM pueden cortar el acceso si hay mucho uso, así que con clientes reales hay que contratar o instalar los propios (`OSRM_URL` en `.env.example` y `TESELAS` en `web/comun/mapa.js`).
+Usa servicios gratuitos, sin claves: mapa de OpenStreetMap, direcciones, sugerencias y barrio de USIG (Gobierno de la Ciudad), con Georef (Estado argentino) de respaldo, y recorridos del servidor público de OSRM. El servidor les envía las direcciones y coordenadas de cada pedido. Sirven para probar; OpenStreetMap y OSRM pueden cortar el acceso si hay mucho uso, así que con clientes reales hay que contratar o instalar los propios (`OSRM_URL` en `.env.example` y `TESELAS` en `web/comun/mapa.js`).
 
 La ubicación del chofer se guarda solo con un flete en curso, si él la activa. El cliente la ve desde que el chofer sale hacia el retiro hasta la entrega, y al entregar se borra.
 
@@ -42,7 +42,7 @@ La ubicación del chofer se guarda solo con un flete en curso, si él la activa.
 
 ## Límites conocidos
 - El bot solo entiende las palabras cargadas; si no reconoce el mensaje, ofrece opciones o registrar un caso.
-- Si no se encuentra una dirección, el precio se calcula entre los centros aproximados de los 48 barrios.
+- Si no se encuentra una dirección, la persona elige el barrio y el precio se calcula entre los centros aproximados de los 48 barrios.
 - La ubicación del chofer se actualiza con la app abierta y en pantalla.
 - El aviso sonoro de pedidos nuevos funciona con la app abierta. Con la app cerrada hacen falta notificaciones push (Firebase).
 - El celular no se verifica por SMS y no hay recuperación de clave para clientes.
