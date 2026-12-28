@@ -18,11 +18,14 @@ export const cuando=t=>t.day?`${t.day.split('-').reverse().join('/')} a la ${t.s
 export const extras=t=>[VEHICULOS[t.vehicle],`unos ${t.km} km`,t.helper&&'con ayudante',t.floors&&`${t.floors} ${t.floors>1?'pisos':'piso'} por escalera`].filter(Boolean).join(', ');
 export const ruta=t=>html`<div class="route"><b>Retiro</b><span>${t.from_addr}, ${t.from_zone}</span><b>Entrega</b><span>${t.to_addr}, ${t.to_zone}</span></div>`;
 export const detalle=l=>l.map(x=>html`<div class="row mut"><span>${x[0]}</span><span>${money(x[1])}</span></div>`);
-export const pasos=t=>html`<ol>${ESTADOS.map((s,i)=>{const e=t.events.findLast(e=>e.status===i);return html`<li class="${i<=t.status?'ok':''}"><span>${s}</span><span>${i<=t.status&&e?hora(e.at):''}</span></li>`})}</ol>`;
+export const pasos=t=>html`<ol>${ESTADOS.map((s,i)=>{const e=t.events.findLast(e=>e.status===i);return html`<li class="${i<=t.status?'ok':''}"><span>${s}${i<=t.status&&e?.note==='Sin foto'&&html` <span class="mut">(sin foto)</span>`}</span><span>${i<=t.status&&e?hora(e.at):''}</span></li>`})}</ol>`;
 const num=n=>n.toLocaleString('es-AR',{maximumFractionDigits:1});
 /** Estrellas y viajes de una persona. */
 export const fama=r=>html`<span class="est">${r?.votes?html`<b aria-hidden="true">★</b> ${num(r.stars)} de 5`:'Sin calificaciones'}, ${r?.trips??0} ${r?.trips===1?'viaje':'viajes'}</span>`;
 export const foto=(key,nombre,cl='')=>key?html`<img class="foto ${cl}" src="${base}/foto/${key}.jpg" alt="Foto de ${nombre}">`:html`<span class="foto ${cl}" aria-hidden="true">${nombre.trim()[0].toUpperCase()}</span>`;
+const ETAPA={carga:'Fotos de la carga',retiro:'Foto al retirar',entrega:'Foto al entregar'};
+/** Fotos de un flete, por etapa. Al tocarlas se abren grandes. */
+export const fotos=L=>Object.keys(ETAPA).map(e=>{const X=(L??[]).filter(p=>p.stage===e);return X.length>0&&html`<div><b>${ETAPA[e]}</b><div class="tira">${X.map(p=>html`<a href="${base}/foto/${p.key}.jpg" target="_blank" rel="noopener"><img src="${base}/foto/${p.key}.jpg" alt="${ETAPA[e]}" loading="lazy"></a>`)}</div></div>`});
 export const calificar=()=>html`<div class="stars">${[1,2,3,4,5].map(k=>html`<button data-act="estrella" data-n="${k}" aria-label="${k} de 5">${k} <span aria-hidden="true">★</span></button>`)}</div>`;
 export const contacto=(n,tel,que)=>html`<div class="row"><b>${n}</b><span class="mut">${que}</span></div><div class="wrap"><a class="boton" href="tel:+549${tel}">Llamar</a><a class="boton" href="https://wa.me/549${tel}" target="_blank" rel="noopener">WhatsApp</a></div>`;
 /** Lo que paga el cliente al chofer. El descuento lo reintegra la empresa. */
@@ -35,10 +38,10 @@ let emer=null;
 export const emergencia=t=>vivo(t)&&t.driver_id&&(emer===t.id?html`<div class="box emer"><b>¿Hay alguien en peligro?</b><a class="boton" href="tel:911">Llamar al 911</a><button class="no" data-act="emergencia" data-id="${t.id}">Avisar a soporte ahora</button><button class="link" data-act="emer" data-id="${t.id}">Cerrar</button></div>`:html`<button class="no" data-act="emer" data-id="${t.id}">Emergencia</button>`);
 export const bloquear=(t,n)=>!vivo(t)&&n&&html`<button class="link" data-act="bloquear" data-id="${t.id}">No volver a trabajar con ${n}</button>`;
 /** Abre la cámara o la galería y devuelve la foto achicada, en base64. "cuadro" la recorta cuadrada. */
-export function sacarFoto({lado=1500,cuadro=false,frente=false}={}){return new Promise((bien,mal)=>{const i=Object.assign(document.createElement('input'),{type:'file',accept:'image/*'});if(frente)i.setAttribute('capture','user');
+export function sacarFoto({lado=1500,cuadro=false,frente=false,camara=false,max=1.05e6}={}){return new Promise((bien,mal)=>{const i=Object.assign(document.createElement('input'),{type:'file',accept:'image/*'});if(frente||camara)i.setAttribute('capture',frente?'user':'environment');
   i.oncancel=()=>bien(null);i.onchange=async()=>{if(!i.files[0])return bien(null);try{const f=await createImageBitmap(i.files[0]),l=Math.min(f.width,f.height),k=cuadro?lado/l:Math.min(1,lado/Math.max(f.width,f.height)),w=cuadro?lado:Math.round(f.width*k),h=cuadro?lado:Math.round(f.height*k),c=Object.assign(document.createElement('canvas'),{width:w,height:h}),x=c.getContext('2d');
     x.fillStyle='#fff';x.fillRect(0,0,w,h);cuadro?x.drawImage(f,(f.width-l)/2,(f.height-l)/2,l,l,0,0,w,h):x.drawImage(f,0,0,w,h);
-    let q=.82,d;do{d=c.toDataURL('image/jpeg',q).split(',')[1];q-=.15}while(d.length>1.05e6&&q>.2);bien(d)}catch{mal(Error('No pudimos leer esa foto. Probá con otra.'))}};i.click()})}
+    let q=.82,d;do{d=c.toDataURL('image/jpeg',q).split(',')[1];q-=.15}while(d.length>max&&q>.2);bien(d)}catch{mal(Error('No pudimos leer esa foto. Probá con otra.'))}};i.click()})}
 /** "extra" agrega algo debajo de cada mensaje. */
 export const mensajes=(L,rol,vacio,extra=()=>'')=>html`<div class="chat">${L.length?L.map(m=>html`<div class="msg ${m.role===rol?'me':''}"><small>${m.role==='admin'?'Soporte':m.name}, ${hora(m.at)}</small>${m.body}</div>${extra(m)}`):html`<p class="mut">${vacio}</p>`}</div>`;
 /** Formulario de mensaje. "url" es a dónde se envía; "caso" lo usa soporte para resolver un caso con ese mensaje. */
@@ -85,7 +88,7 @@ export function app({rol,titulo,chapa,registro=false,ancho=false,pintar,acciones
   ${EDITABLE&&html`<label>Servidor de prueba<input id="fsrv" required autocapitalize="off" autocomplete="off" value="${base}"></label>`}<button class="go" id="fgo"></button>${registro&&html`<button type="button" class="link" id="fswap"></button>`}</form></main><main id="carga" hidden role="status"><p class="girando">Cargando tus datos…</p></main><main id="app" hidden class="${ancho?'ancho':''}"></main><main id="sug" hidden></main><nav class="abajo" id="abajo" hidden></nav>`;
   const ocultar=verClave($('fpass'));mascara($('fphone'));
   async function call(path,body){let r;
-    try{r=await fetch(base+'/api/'+path,{method:body?'POST':'GET',headers:{'content-type':'application/json',...(token&&{authorization:'Bearer '+token})},body:body&&JSON.stringify(body),signal:AbortSignal.timeout(15000)})}
+    try{r=await fetch(base+'/api/'+path,{method:body?'POST':'GET',headers:{'content-type':'application/json',...(token&&{authorization:'Bearer '+token})},body:body&&JSON.stringify(body),signal:AbortSignal.timeout(body?.foto||body?.fotos||body?.data||body?.selfie?60000:15000)})}
     catch{$('red').hidden=false;throw Error('No pudimos conectarnos. Revisá internet.')}
     $('red').hidden=true;const d=await r.json().catch(()=>({error:'El servidor no respondió bien.'}));
     if(r.status===401&&token){cerrar();throw Error(d.error)}if(!r.ok)throw Error(d.error);return d}

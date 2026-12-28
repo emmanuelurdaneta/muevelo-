@@ -4,6 +4,7 @@ App del cliente, app del chofer y backoffice web para fletes en la Ciudad de Bue
 
 - `server/`: servidor Node 22 y base PostgreSQL. `schema.sql` se aplica solo al arrancar.
 - `web/cliente`, `web/chofer`, `web/admin`: las tres pantallas. También funcionan desde el navegador en `/cliente/`, `/chofer/` y `/admin/`.
+- `web/seguir`: página pública para ver un flete con un enlace.
 - `android/`: arma las dos apps Android con Capacitor a partir de `web/`.
 - `test/`: pruebas del servidor.
 
@@ -35,6 +36,10 @@ Lo mismo en `cliente/android`. Con `node armar.mjs --prueba` se arman las apps d
 Usa servicios gratuitos, sin claves: mapa de OpenStreetMap, direcciones, sugerencias y barrio de USIG (Gobierno de la Ciudad), con Georef (Estado argentino) de respaldo, y recorridos del servidor público de OSRM. El servidor les envía las direcciones y coordenadas de cada pedido. Sirven para probar; OpenStreetMap y OSRM pueden cortar el acceso si hay mucho uso, así que con clientes reales hay que contratar o instalar los propios (`OSRM_URL` en `.env.example` y `TESELAS` en `web/comun/mapa.js`).
 
 La ubicación del chofer se guarda solo con un flete en curso, si él la activa. El cliente la ve desde que el chofer sale hacia el retiro hasta la entrega, y al entregar se borra.
+
+## Fotos y enlace para compartir
+- **Fotos**: hasta 4 de la carga al pedir, una al retirar y una al entregar. Se guardan en la base (`trip_photos`). Cada una se abre con una dirección imposible de adivinar, sin pedir ingreso.
+- **Compartir**: el cliente crea un enlace `/seguir/#clave`. Muestra estado, mapa, nombre de pila del chofer, vehículo y patente; no muestra teléfonos, precio ni chat. Se puede apagar, y deja de andar un día después de terminar. Fuera de la red de la casa funciona recién con el servidor publicado.
 
 ## Ayuda, sugerencias y tickets
 - **Sugerencias**: en el backoffice se aceptan (✓, crea el ticket) o se descartan (✗). La persona ve cuándo se aceptó y cuándo ya está en la app; una descartada le sigue figurando como enviada.

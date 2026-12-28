@@ -98,7 +98,9 @@ export async function createApp(db,{trustProxy=0,geo=crearGeo()}={}){
     (select coalesce(json_agg(json_build_object('id',m.id,'name',u.name,'role',u.role,'body',m.body,'at',m.at) order by m.id),'[]') from messages m join users u on u.id=m.user_id where m.trip_id=t.id) messages
     from trips t join users c on c.id=t.client_id left join users d on d.id=t.driver_id`;
   /** "codigo" es la expresión que dice quién ve el código de retiro; al chofer nunca se le manda. */
-  const viajes=async(q,a,codigo='null')=>{const L=(await all(DETALLE.replace('select t.id,',`select ${codigo} code,t.id,`)+q,a)).map(t=>({...t,driver_insignias:t.driver_rep?insignias('chofer',t.driver_rep).insignias:[]}));return await simulando()?L.map(t=>simular(t)):L};
+  const FOTOS=(t,extra='')=>`(select coalesce(json_agg(json_build_object('stage',p.stage,'key',p.key,'at',p.at) order by p.id),'[]') from trip_photos p where p.trip_id=${t} ${extra})`;
+  const guardarFoto=(c,trip,stage,d)=>c.query('insert into trip_photos(trip_id,stage,key,data) values($1,$2,$3,$4)',[trip,stage,randomBytes(18).toString('base64url'),d]);
+  const viajes=async(q,a,codigo='null')=>{const L=(await all(DETALLE.replace('select t.id,',`select ${codigo} code,${FOTOS('t.id')} photos,t.id,`)+q,a)).map(t=>({...t,driver_insignias:t.driver_rep?insignias('chofer',t.driver_rep).insignias:[]}));return await simulando()?L.map(t=>simular(t)):L};
   const CHAT=`(select coalesce(json_agg(x order by x.id),'[]') from (select m.id,m.body,m.at,m.options,coalesce(a.name,'Asistente') "name",coalesce(a.role,'bot') "role" from support_messages m left join users a on a.id=m.author_id where m.user_id=u.id order by m.id desc limit 200) x)`;
   const IDEAS=`select i.*,k.id ticket,k.status ticket_status,u.name,u.role from ideas i join users u on u.id=i.user_id left join tickets k on k.idea_id=i.id`;
   const FAQ=`select id,question,keywords,answer from faqs where active and audience in('Todos',$1) order by id`,publico=u=>u.role==='chofer'?'Chofer':'Cliente';
@@ -158,11 +160,11 @@ export async function createApp(db,{trustProxy=0,geo=crearGeo()}={}){
     if(!t||(u.role==='cliente'&&t.client_id!==u.id)||(u.role==='chofer'&&t.driver_id!==u.id))no(404,'No encontramos ese pedido.');
     return t}
   async function estado(u){
-    if(u.role==='cliente')return{user:await yo(u),...await ayuda(u),trips:await viajes(' where t.client_id=$1 order by t.id desc limit 30',[u.id],'case when t.status between 1 and 2 and t.cancelled_by is null then t.code end')};
+    if(u.role==='cliente')return{user:await yo(u),...await ayuda(u),lugares:await all('select id,name,addr,unit from places where user_id=$1 order by name',[u.id]),trips:await viajes(' where t.client_id=$1 order by t.id desc limit 30',[u.id],'t.share_key,case when t.status between 1 and 2 and t.cancelled_by is null then t.code end')};
     if(u.role==='chofer'){
       // Antes de aceptar se muestran los barrios, no las direcciones ni los datos del cliente.
       const ok=await habilitado(u.id),L=await all('select kind,expires,status,note from documents where user_id=$1 order by id desc',[u.id]);
-      const offers=u.available&&ok?await all(`select id,from_zone,to_zone,items,vehicle,helper,floors,pay,day,slot,km,total,fee_pct,${REP('t.client_id')} client_rep from trips t
+      const offers=u.available&&ok?await all(`select id,from_zone,to_zone,items,vehicle,helper,floors,pay,day,slot,km,total,fee_pct,${REP('t.client_id')} client_rep,${FOTOS('t.id',"and p.stage='carga'")} photos from trips t
         where status=0 and cancelled_by is null and vehicle<=$2 and not exists(select 1 from rejections r where r.trip_id=t.id and r.driver_id=$1) and ${SIN_BLOQUEO('t.client_id','$1')} order by day nulls first,id`,[u.id,u.vehicle]):[];
       return{user:{...await yo(u),available:u.available&&ok,enabled:ok},documentos:legajo(L),clases:CLASES[u.vehicle],
         reintegro:+(await one(`select coalesce(sum(discount),0) n from trips where driver_id=$1 and status=5 and cancelled_by is null and refunded_at is null`,[u.id])).n,...await ayuda(u),offers:offers.map(o=>({...o,from_c:ZONAS[o.from_zone],to_c:ZONAS[o.to_zone]})),trips:await viajes(' where t.driver_id=$1 order by t.id desc limit 50',[u.id]),
@@ -230,6 +232,7 @@ export async function createApp(db,{trustProxy=0,geo=crearGeo()}={}){
     const day=b.day?fecha(b.day,'Día'):null,slot=day?pick(b.slot,FRANJAS,'Horario'):null;
     if(day&&day<hoy())no(400,'El día ya pasó.');
     if(u.suspended)no(403,'Tu cuenta está suspendida. Escribinos desde Ayuda.');
+    const fotos=(Array.isArray(b.fotos)?b.fotos:[]).map(x=>imagen(x));if(fotos.length>4)no(400,'Podés subir hasta 4 fotos.');
     if(b.permitido!==true)no(400,'Confirmá que no llevás cargas prohibidas.');
     const r=await tarifas(),g=await trazar(b,p,u);if(!p.from_zone||!p.to_zone)no(400,'No ubicamos una de las direcciones. Elegila de la lista o indicá el barrio.');
     const q=cotizar(p,r,g.km);
@@ -241,6 +244,7 @@ export async function createApp(db,{trustProxy=0,geo=crearGeo()}={}){
       if((await one('select count(*) n from trips where client_id=$1 and status<5 and cancelled_by is null',[u.id],c)).n>=5)no(409,'Ya tenés 5 pedidos en curso.');
       const t=await one(`insert into trips(client_id,from_zone,from_addr,to_zone,to_addr,items,vehicle,helper,floors,pay,day,slot,km,lines,total,fee_pct,from_lat,from_lon,to_lat,to_lon,route,discount,code)
         values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23) returning id`,[u.id,p.from_zone,fa,p.to_zone,ta,it,p.vehicle,p.helper,p.floors,pay,day,slot,q.km,JSON.stringify(q.lines),q.total,r.comision,g.from?.lat,g.from?.lon,g.to?.lat,g.to?.lon,g.ruta?JSON.stringify(g.ruta.linea):null,des,String(randomInt(1e4)).padStart(4,'0')],c);
+      for(const d of fotos)await guardarFoto(c,t.id,'carga',d);
       await evento(c,t.id,0,u.id);return t})}],
   ['POST','/api/pedidos/:id/aceptar','chofer',({u,id})=>tx(async c=>{
     const t=await one('select * from trips where id=$1 for update',[int(id,'Pedido',1,2**31)],c);
@@ -254,7 +258,9 @@ export async function createApp(db,{trustProxy=0,geo=crearGeo()}={}){
     // El cliente le dicta el código al chofer cuando llega: confirma que es el flete correcto.
     if(t.status===2&&t.code){limit('cod'+t.id,8);if(String(b.code??'').trim()!==t.code)no(400,'El código no coincide. Pedíselo al cliente: lo ve en su pedido.')}
     await c.query('update trips set status=status+1 where id=$1',[t.id]).catch(e=>{if(e.constraint==='one_running')no(409,'Terminá primero el flete que tenés en marcha.');throw e});
-    await evento(c,t.id,t.status+1,u.id);if(t.status===4)await c.query('update users set lat=null,lon=null,loc_at=null,moving=null where id=$1',[u.id]);
+    // Al salir con la carga y al entregar se saca una foto. Si no se pudo, queda anotado.
+    let nota=null;if(t.status>2){if(b.foto)await guardarFoto(c,t.id,t.status===3?'retiro':'entrega',imagen(b.foto));else nota='Sin foto'}
+    await evento(c,t.id,t.status+1,u.id,nota);if(t.status===4)await c.query('update users set lat=null,lon=null,loc_at=null,moving=null where id=$1',[u.id]);
     if(t.status===1&&await simulando())caminoSimulado(t);return{}})],
   ['POST','/api/pedidos/:id/cancelar',['cliente','admin'],({u,id,b})=>tx(async c=>{
     const t=await mio(id,u,c,'for update');if(!vivo(t))no(409,'Ese pedido ya terminó.');
@@ -262,6 +268,18 @@ export async function createApp(db,{trustProxy=0,geo=crearGeo()}={}){
     const why=b.reason?text(b.reason,'Motivo',200):null;
     await c.query('update trips set cancelled_by=$2,cancel_reason=$3 where id=$1',[t.id,u.role,why]);
     await evento(c,t.id,null,u.id,'Cancelado por '+(u.role==='admin'?'soporte':'el cliente')+(why?': '+why:''));return{}})],
+  // Enlace para que otra persona siga el flete. "no" lo apaga, y uno nuevo cambia la dirección.
+  ['POST','/api/pedidos/:id/compartir','cliente',async({u,id,b})=>{const t=await mio(id,u);limit('com'+u.id,30);if(!b.no&&!vivo(t))no(409,'Ese flete ya terminó.');
+    const key=b.no?null:t.share_key??randomBytes(18).toString('base64url');await db.query('update trips set share_key=$2 where id=$1',[t.id,key]);return{key}}],
+  // Pública: solo lo necesario para ver llegar el flete. Sin teléfonos, precio, chat ni código. Deja de andar un día después de terminar.
+  ['POST','/api/seguir',null,async({b,ip})=>{limit('seg'+ip,900);const t=typeof b.key==='string'&&b.key.length===24&&(await viajes(` where t.share_key=$1 and (t.status<5 and t.cancelled_by is null or exists(select 1 from events e where e.trip_id=t.id and e.at>now()-interval '1 day'))`,[b.key]))[0];
+    if(!t)no(404,'Este enlace ya no está disponible.');
+    const{id,status,cancelled_by,from_zone,to_zone,day,slot,from_lat,from_lon,to_lat,to_lon,route,approach,driver_loc,driver_photo,driver_vehicle,driver_plate,events}=t;
+    return{id,status,cancelled_by,from_zone,to_zone,day,slot,from_lat,from_lon,to_lat,to_lon,route,approach,driver_loc,driver_photo,driver_vehicle,driver_plate,driver_name:t.driver_name?.split(' ')[0]??null,events:events.map(e=>({status:e.status,at:e.at}))}}],
+  ['POST','/api/lugares','cliente',async({u,b})=>{limit('lug'+u.id,60);const v=[u.id,text(b.name,'Nombre',30),text(b.addr,'Dirección',120),b.unit?text(b.unit,'Piso o depto',40):''];
+    if(+(await one('select count(*) n from places where user_id=$1 and name<>$2',[u.id,v[1]])).n>=12)no(409,'Podés guardar hasta 12 direcciones.');
+    await db.query('insert into places(user_id,name,addr,unit) values($1,$2,$3,$4) on conflict(user_id,name) do update set addr=excluded.addr,unit=excluded.unit',v);return{}}],
+  ['POST','/api/lugares/:id/borrar','cliente',async({u,id})=>{await db.query('delete from places where id=$1 and user_id=$2',[int(id,'Dirección',1,2**31),u.id]);return{}}],
   ['POST','/api/pedidos/:id/emergencia',['cliente','chofer'],async({u,id})=>{const t=await mio(id,u);limit('eme'+u.id,10);
     if(!await one('select 1 from cases where user_id=$1 and trip_id=$2 and kind=$3 and resolved_at is null',[u.id,t.id,CASOS.urgente])){
       await db.query('insert into cases(user_id,trip_id,kind,detail) values($1,$2,$3,$4)',[u.id,t.id,CASOS.urgente,'Tocó el botón de emergencia durante el flete.']);
@@ -385,7 +403,7 @@ export async function createApp(db,{trustProxy=0,geo=crearGeo()}={}){
     if(r.roles){ctx.token=(req.headers.authorization??'').replace(/^Bearer /,'');
       ctx.u=ctx.token&&await one('select u.* from sessions s join users u on u.id=s.user_id where s.token_hash=$1 and s.expires_at>now() and u.active',[sha(ctx.token)]);
       if(!ctx.u)no(401,'Tenés que ingresar de nuevo.');if(r.roles!=='*'&&!r.roles.includes(ctx.u.role))no(403,'No tenés permiso.')}
-    if(req.method==='POST')ctx.b=await body(req,url.pathname==='/api/foto'?250000:/^\/api\/(documentos|disponible)$/.test(url.pathname)?1.2e6:undefined);
+    if(req.method==='POST')ctx.b=await body(req,url.pathname==='/api/foto'?250000:/^\/api\/(documentos|disponible|pedidos\/\d+\/avanzar)$/.test(url.pathname)?1.2e6:url.pathname==='/api/pedidos'?2.4e6:undefined);
     return r.fn(ctx)}
 
   return http.createServer(async(req,res)=>{
@@ -399,7 +417,7 @@ export async function createApp(db,{trustProxy=0,geo=crearGeo()}={}){
         if(req.method==='OPTIONS')return send(204);
         return send(200,JSON.stringify(await api(req,url)),undefined,{'cache-control':'no-store'})}
       const foto=url.pathname.match(/^\/foto\/([\w-]{24})\.jpg$/);
-      if(foto){const f=await one('select data from photos where key=$1',[foto[1]]);return f?send(200,f.data,'image/jpeg',{'cache-control':'private, max-age=86400'}):send(404,'No existe.','text/plain; charset=utf-8')}
+      if(foto){const f=await one('select data from photos where key=$1 union all select data from trip_photos where key=$1',[foto[1]]);return f?send(200,f.data,'image/jpeg',{'cache-control':'private, max-age=86400'}):send(404,'No existe.','text/plain; charset=utf-8')}
       if(url.pathname==='/')return send(302,'',undefined,{location:'/cliente/'});
       const file=path.join(WEB,decodeURIComponent(url.pathname)+(url.pathname.endsWith('/')?'index.html':''));
       const type=MIME[path.extname(file)];if(!file.startsWith(WEB+path.sep)||!type)return send(404,'No existe.','text/plain; charset=utf-8');

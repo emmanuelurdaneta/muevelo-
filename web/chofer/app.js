@@ -1,4 +1,4 @@
-import {$,html,put,app,money,vivo,estado,cuando,extras,ruta,contacto,chat,VEHICULOS,sonar,fama,foto,calificar,aviso,pagar,dia,progreso,emergencia,bloquear,sacarFoto} from '../comun/ui.js';
+import {$,html,put,app,money,vivo,estado,cuando,extras,ruta,contacto,chat,VEHICULOS,sonar,fama,foto,calificar,aviso,pagar,dia,progreso,emergencia,bloquear,sacarFoto,fotos} from '../comun/ui.js';
 import {crearMapa,deFlete,auto} from '../comun/mapa.js';
 const SIG=['','Salir hacia el retiro','Llegué, empezar a cargar','Carga lista, salir','Marcar como entregado'];
 const mapa=crearMapa();let sel=null,tab='pedidos',zona=null;
@@ -46,11 +46,11 @@ const cuenta=S=>{const u=S.user,F=S.documentos.filter(d=>MAL.includes(d.state)),
 const detalle=t=>html`<button data-act="lista">Volver</button><div class="row"><h2>${estado(t)}</h2><span class="mut">Pedido ${t.id}. ${cuando(t)}</span></div>
   ${!t.cancelled_by&&html`<div data-mapa></div>`}${vivo(t)&&html`${t.status<3&&t.approach&&html`<p><b>${t.approach.km.toFixed(1).replace('.',',')} km hasta el retiro</b>, unos ${t.approach.min} minutos sin tránsito.</p>`}${t.driver_loc?.sim?html`<p class="mut">${auto(t)} Es una prueba: no se usa tu ubicación real.</p>`:ubicacion()}
   ${t.status===2&&html`<label>Código de retiro<input id="cod" data-borrador inputmode="numeric" maxlength="4" autocomplete="off" placeholder="4 números"></label><p class="mut">Pedíselo al cliente cuando llegues.</p>`}
-  <button class="go" data-act="avanzar" data-from="${t.status}">${SIG[t.status]}</button><div class="wrap">${llegar(t)}</div>`}
+  ${t.status>2?html`<p>${t.status===3?'Sacale una foto a la carga ya acomodada antes de salir.':'Sacale una foto a lo entregado.'} Te cuida si alguien reclama un daño.</p><button class="go" data-act="avanzar" data-foto="1" data-from="${t.status}">Sacar foto: ${SIG[t.status].toLowerCase()}</button><button class="link" data-act="avanzar" data-from="${t.status}">Seguir sin foto</button>`:html`<button class="go" data-act="avanzar" data-from="${t.status}">${SIG[t.status]}</button>`}<div class="wrap">${llegar(t)}</div>`}
   ${t.status===5&&!t.cancelled_by&&(t.client_stars?html`<p><b>Calificaste al cliente con ${t.client_stars} de 5.</b></p>`:html`<h3>¿Cómo fue con ${t.client_name}?</h3>${calificar()}`)}
-  ${ruta(t)}<div class="box"><p>${t.items}</p><p class="mut">${extras(t)}</p><div class="row"><b>Cobrás en ${t.pay.toLowerCase()}</b><span class="big">${money(pagar(t))}</span></div>${t.discount>0&&html`<p class="mut">El cliente tiene un descuento. ${t.refunded_at?`Ya te reintegramos ${money(t.discount)}.`:`Nosotros te reintegramos ${money(t.discount)}.`}</p>`}${t.fee_pct>0&&html`<p class="mut">Te quedan ${money(neto(t))} después de la comisión.</p>`}</div>
+  ${ruta(t)}<div class="box"><p>${t.items}</p>${fotos(t.photos)}<p class="mut">${extras(t)}</p><div class="row"><b>Cobrás en ${t.pay.toLowerCase()}</b><span class="big">${money(pagar(t))}</span></div>${t.discount>0&&html`<p class="mut">El cliente tiene un descuento. ${t.refunded_at?`Ya te reintegramos ${money(t.discount)}.`:`Nosotros te reintegramos ${money(t.discount)}.`}</p>`}${t.fee_pct>0&&html`<p class="mut">Te quedan ${money(neto(t))} después de la comisión.</p>`}</div>
   <div class="box">${vivo(t)?contacto(t.client_name,t.client_phone,'Cliente'):html`<b>${t.client_name}</b>`}${fama(t.client_rep)}${bloquear(t,t.client_name)}</div>${emergencia(t)}${chat(t,'chofer')}`;
-const oferta=x=>html`<div class="card"><div class="row"><b>${cuando(x)}</b><span class="big">${money(neto(x))}</span></div><p><b>${x.from_zone}</b> a <b>${x.to_zone}</b></p><p>${x.items}</p><p class="mut">${extras(x)}. ${x.pay}.</p>
+const oferta=x=>html`<div class="card"><div class="row"><b>${cuando(x)}</b><span class="big">${money(neto(x))}</span></div><p><b>${x.from_zone}</b> a <b>${x.to_zone}</b></p><p>${x.items}</p>${fotos(x.photos)}<p class="mut">${extras(x)}. ${x.pay}.</p>
   <div class="box row"><b>Cliente</b>${fama(x.client_rep)}</div>${zona===x.id?html`<div data-mapa></div><p class="mut">Zonas aproximadas. La dirección exacta aparece al aceptar.</p>`:html`<button data-act="zona" data-id="${x.id}">Ver zonas en el mapa</button>`}
   <button class="go" data-act="aceptar" data-id="${x.id}">Aceptar</button><button class="no" data-act="rechazar" data-id="${x.id}">No puedo</button></div>`;
 const fila=x=>html`<button class="trip" data-act="ver" data-id="${x.id}"><b>${x.id}</b><span>${x.from_zone} a ${x.to_zone}<br><span class="mut">${cuando(x)}</span></span><span class="tag ${x.cancelled_by?'bad':''}">${estado(x)}</span></button>`;
@@ -84,4 +84,4 @@ app({rol:'chofer',titulo:'Fletes',chapa:'Chofer',pintar,alEntrar:c=>{permisos(c)
   estrella:(c,b)=>c.hacer(b,()=>c.call(`pedidos/${sel}/calificar`,{stars:+b.dataset.n})),
   aceptar:(c,b)=>c.hacer(b,async()=>{await c.call(`pedidos/${b.dataset.id}/aceptar`,{});sel=+b.dataset.id;scrollTo(0,0)}),
   rechazar:(c,b)=>c.hacer(b,()=>c.call(`pedidos/${b.dataset.id}/rechazar`,{})),
-  avanzar:(c,b)=>c.hacer(b,()=>c.call(`pedidos/${sel}/avanzar`,{from:+b.dataset.from,code:$('cod')?.value}))}});
+  avanzar:async(c,b)=>{const id=sel,x={from:+b.dataset.from,code:$('cod')?.value};try{if(b.dataset.foto&&!(x.foto=await sacarFoto({camara:true,lado:1280,max:5e5})))return;await c.hacer(b,()=>c.call(`pedidos/${id}/avanzar`,x))}catch(e){aviso(e.message)}}}});

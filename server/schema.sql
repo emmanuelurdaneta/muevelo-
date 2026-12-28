@@ -109,3 +109,12 @@ create or replace view enabled_drivers as select u.id user_id from users u where
 -- Personas que no quieren volver a cruzarse, código de retiro y descuentos.
 create table if not exists blocks(user_id bigint references users on delete cascade, blocked_id bigint references users on delete cascade, primary key(user_id,blocked_id));
 alter table trips add column if not exists code text, add column if not exists discount integer not null default 0, add column if not exists refunded_at timestamptz;
+-- Fotos de un flete: de la carga al pedir, al retirar y al entregar. "key" es una dirección imposible de adivinar, como en photos.
+create table if not exists trip_photos(id bigint generated always as identity primary key, trip_id bigint not null references trips on delete cascade,
+  stage text not null check(stage in('carga','retiro','entrega')), key text not null unique, data bytea not null, at timestamptz not null default now());
+create index if not exists trip_photos_trip on trip_photos(trip_id);
+-- Enlace para seguir un flete sin cuenta. Nulo: no se comparte.
+alter table trips add column if not exists share_key text unique;
+-- Direcciones guardadas por cada cliente.
+create table if not exists places(id bigint generated always as identity primary key, user_id bigint not null references users on delete cascade,
+  name text not null, addr text not null, unit text not null default '', unique(user_id,name));
