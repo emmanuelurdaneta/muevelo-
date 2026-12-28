@@ -8,6 +8,8 @@ class Html{constructor(s){this.s=s}toString(){return this.s}}
 const esc=v=>v instanceof Html?v.s:Array.isArray(v)?v.map(esc).join(''):v==null||v===false?'':String(v).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt()+';');
 /** Plantilla que escapa todo lo que se le inserta, salvo otro resultado de html``. */
 export const html=(p,...v)=>new Html(p.reduce((a,s,i)=>a+esc(v[i-1])+s));
+/** Enlace a una página legal del servidor. */
+const legal=(p,t)=>html`<a href="${base}/${p}" target="_blank" rel="noopener">${t}</a>`;
 export const money=n=>(n<0?'-$':'$')+Math.abs(Math.round(n)).toLocaleString('es-AR');
 const TZ={timeZone:'America/Argentina/Buenos_Aires'};
 export const hora=d=>new Date(d).toLocaleString('es-AR',{...TZ,day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
@@ -85,18 +87,19 @@ export function app({rol,titulo,chapa,registro=false,ancho=false,pintar,acciones
   document.body.innerHTML=html`<div id="red" hidden role="alert">Sin conexión. Reintentando…</div><header class="top"><h1>${titulo}${chapa&&html` <span class="rol">${chapa}</span>`}</h1><div class="wrap" id="menu" hidden>${rol!=='admin'&&html`<button id="bsug" aria-pressed="false">Ayuda</button>`}<button id="salir">Salir</button></div></header>
   <main id="login"><form id="fin"><h2 id="ftit"></h2><label id="lname">Nombre<input id="fname" autocomplete="name" maxlength="80"></label>
   <label>Celular<input id="fphone" type="tel" autocomplete="tel" required placeholder="11 1234 5678"></label><label>Clave<input id="fpass" type="password" minlength="8" required></label>
-  ${EDITABLE&&html`<label>Servidor de prueba<input id="fsrv" required autocapitalize="off" autocomplete="off" value="${base}"></label>`}<button class="go" id="fgo"></button>${registro&&html`<button type="button" class="link" id="fswap"></button>`}</form></main><main id="carga" hidden role="status"><p class="girando">Cargando tus datos…</p></main><main id="app" hidden class="${ancho?'ancho':''}"></main><main id="sug" hidden></main><nav class="abajo" id="abajo" hidden></nav>`;
+  ${EDITABLE&&html`<label>Servidor de prueba<input id="fsrv" required autocapitalize="off" autocomplete="off" value="${base}"></label>`}${!registro&&html`<button class="go" id="fgo"></button>`}${registro&&html`<label class="check" id="lterm"><input type="checkbox" id="fterm"><span>Leí y acepto los ${legal('terminos','términos')} y la ${legal('privacidad','política de privacidad')}</span></label><label class="trampa" aria-hidden="true">No completar<input id="fweb" tabindex="-1" autocomplete="off"></label><button class="go" id="fgo"></button><button type="button" class="link" id="fswap"></button>`}</form>${rol!=='admin'&&html`<p class="legales">${legal('privacidad','Privacidad')}${legal('terminos','Términos')}${legal('arrepentimiento','Arrepentimiento y baja')}</p>`}</main><main id="carga" hidden role="status"><p class="girando">Cargando tus datos…</p></main><main id="legal" hidden><div class="card"><h2>Antes de seguir</h2><p>Leé cómo funciona el servicio y qué hacemos con tus datos.</p><p>${legal('terminos','Términos y condiciones')}<br>${legal('privacidad','Política de privacidad')}</p><button class="go" id="acepto">Leí y acepto</button></div></main><main id="app" hidden class="${ancho?'ancho':''}"></main><main id="sug" hidden></main><nav class="abajo" id="abajo" hidden></nav>`;
+  $('acepto').onclick=()=>hacer($('acepto'),()=>call('aceptar',{}));
   const ocultar=verClave($('fpass'));mascara($('fphone'));
   async function call(path,body){let r;
     try{r=await fetch(base+'/api/'+path,{method:body?'POST':'GET',headers:{'content-type':'application/json',...(token&&{authorization:'Bearer '+token})},body:body&&JSON.stringify(body),signal:AbortSignal.timeout(body?.foto||body?.fotos||body?.data||body?.selfie?60000:15000)})}
     catch{$('red').hidden=false;throw Error('No pudimos conectarnos. Revisá internet.')}
     $('red').hidden=true;const d=await r.json().catch(()=>({error:'El servidor no respondió bien.'}));
     if(r.status===401&&token){cerrar();throw Error(d.error)}if(!r.ok)throw Error(d.error);return d}
-  function modo(){$('lname').hidden=!nuevo;$('fname').required=nuevo;$('ftit').textContent=nuevo?'Creá tu cuenta':'Ingresá';$('fgo').textContent=nuevo?'Crear cuenta':'Ingresar';$('fpass').autocomplete=nuevo?'new-password':'current-password';if(registro)$('fswap').textContent=nuevo?'Ya tengo cuenta':'Crear una cuenta nueva'}
+  function modo(){$('lname').hidden=!nuevo;$('fname').required=nuevo;if(registro){$('lterm').hidden=!nuevo;$('fterm').required=nuevo}$('ftit').textContent=nuevo?'Creá tu cuenta':'Ingresá';$('fgo').textContent=nuevo?'Crear cuenta':'Ingresar';$('fpass').autocomplete=nuevo?'new-password':'current-password';if(registro)$('fswap').textContent=nuevo?'Ya tengo cuenta':'Crear una cuenta nueva'}
   function cerrar(){token=null;S=null;seq++;localStorage.removeItem(KEY);clearTimeout(t);verSug=false;vista()}
   function abrir(){vista();alEntrar?.(ctx)}
   /** Decide qué pantalla se ve: ingreso, carga, ayuda o la app. */
-  function vista(){$('login').hidden=!!token;$('menu').hidden=!token;$('carga').hidden=!token||!!S;$('app').hidden=!S||verSug;$('sug').hidden=!S||!verSug;$('abajo').hidden=rol!=='chofer'||!S||verSug;
+  function vista(){$('login').hidden=!!token;$('menu').hidden=!token;$('carga').hidden=!token||!!S;const falta=S?.user.terms===false&&rol!=='admin'&&!verSug;$('legal').hidden=!falta;$('app').hidden=!S||verSug||falta;$('sug').hidden=!S||!verSug;$('abajo').hidden=rol!=='chofer'||!S||verSug||falta;
     if(!S||rol==='admin')return;const L=S.support?.messages??[],ult=L.findLast(m=>m.role==='admin')?.id??0,VK=KEY+'-visto-'+S.user.id;
     if(verSug)localStorage.setItem(VK,ult);const nueva=ult>+(localStorage.getItem(VK)??0);
     $('bsug').textContent=verSug?'Volver':nueva?'Ayuda (1 nueva)':'Ayuda';$('bsug').setAttribute('aria-pressed',verSug);
@@ -123,7 +126,7 @@ export function app({rol,titulo,chapa,registro=false,ancho=false,pintar,acciones
   // Mientras se conecta: botón girando, campos bloqueados y un aviso si demora.
   $('fin').onsubmit=async e=>{e.preventDefault();if($('fgo').disabled)return;ocultar();const campos=[...$('fin').querySelectorAll('input,button')].filter(x=>x!==$('fgo'));
     $('fgo').textContent='Conectando…';campos.forEach(x=>x.disabled=true);const lento=setTimeout(()=>$('fgo').textContent='Sigue conectando, esperá…',5000);
-    await hacer($('fgo'),async()=>{try{if(EDITABLE)$('fsrv').value=servidor($('fsrv').value);const r=await call(nuevo?'registro':'ingreso',{role:rol,name:$('fname').value,phone:$('fphone').value,password:$('fpass').value});token=r.token;localStorage.setItem(KEY,token);$('fpass').value='';abrir()}finally{clearTimeout(lento);campos.forEach(x=>x.disabled=false);modo()}})};
+    await hacer($('fgo'),async()=>{try{if(EDITABLE)$('fsrv').value=servidor($('fsrv').value);const r=await call(nuevo?'registro':'ingreso',{role:rol,name:$('fname').value,phone:$('fphone').value,password:$('fpass').value,...(nuevo&&{acepta:$('fterm').checked,web:$('fweb').value})});token=r.token;localStorage.setItem(KEY,token);$('fpass').value='';abrir()}finally{clearTimeout(lento);campos.forEach(x=>x.disabled=false);modo()}})};
   document.addEventListener('submit',e=>{const f=e.target;if(!f.dataset.url)return;e.preventDefault();const i=f.querySelector('input,textarea'),v=i.value;hacer(f.querySelector('button'),async()=>{await call(f.dataset.url,{body:v,...(f.dataset.caso&&{caso:+f.dataset.caso})});const x=$(i.id);if(x)x.value='';if(f.dataset.ok)aviso(f.dataset.ok)})});
   document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(b)(acciones[b.dataset.act]??ayuda[b.dataset.act])(ctx,b)});
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)traer()});

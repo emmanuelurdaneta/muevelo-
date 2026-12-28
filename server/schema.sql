@@ -123,3 +123,10 @@ alter table trips add column if not exists stops jsonb not null default '[]';
 -- Choferes favoritos de cada cliente. Hasta "first_until" el pedido lo ven solo ellos.
 create table if not exists favorites(client_id bigint not null references users on delete cascade, driver_id bigint not null references users on delete cascade, primary key(client_id,driver_id));
 alter table trips add column if not exists first_until timestamptz;
+-- Cuándo aceptó los términos y la privacidad cada persona.
+alter table users add column if not exists terms_at timestamptz;
+-- Pedidos de arrepentimiento y de baja hechos desde la web, sin ingresar.
+create table if not exists requests(id bigint generated always as identity primary key, code text not null unique, kind text not null check(kind in('Arrepentimiento','Baja')),
+  phone text not null, trip text, detail text not null default '', created_at timestamptz not null default now(), resolved_at timestamptz);
+-- Analítica propia: solo cantidades por día, página y tipo de origen. Nada que identifique a una persona.
+create table if not exists visits(day date not null, page text not null, source text not null, n integer not null default 0, primary key(day,page,source));

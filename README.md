@@ -18,7 +18,15 @@ App del cliente, app del chofer y backoffice web para fletes en la Ciudad de Bue
 4. Abrir `http://localhost:3000/admin/`, cargar a los choferes y probar.
 
 ## Publicarlo
-Cualquier servicio que acepte un `Dockerfile` y tenga PostgreSQL. Definir las variables de `.env.example`, con `TRUST_PROXY=1` si hay un proxy delante. La dirección pública tiene que ser https. Usar un solo servidor: el freno a los intentos de clave está en memoria.
+Cualquier servicio que acepte un `Dockerfile` y tenga PostgreSQL, con https. Completar las variables de `.env.example`:
+1. `PUBLIC_URL`, con la dirección https. Activa la redirección a https, el sitemap y los buscadores.
+2. `TITULAR`, `CUIT`, `DOMICILIO`, `CONTACTO`, `VIGENCIA` y `ALOJAMIENTO`, para los textos legales.
+3. `TRUST_PROXY=1` si hay un proxy delante, que es lo habitual. Sin eso no se fuerza https.
+4. `ADMIN_PHONE` y `ADMIN_PASSWORD` para el primer usuario del backoffice. `DATOS_DE_PRUEBA` va vacío.
+
+El servidor no arranca si falta un dato legal o si hay cuentas de prueba con la clave conocida. Usar un solo servidor: los frenos contra abusos están en memoria.
+
+Los textos de `server/paginas` son borradores: los tiene que revisar un abogado antes de publicar. Las páginas públicas son `/`, `/privacidad`, `/terminos` y `/arrepentimiento`; el resto lleva `noindex`. `test/sitio.test.js` revisa enlaces, títulos, textos alternativos, https, secretos y antispam.
 
 ## Compilar las apps Android
 Requiere JDK 21 y el SDK de Android 36 (`ANDROID_HOME`).

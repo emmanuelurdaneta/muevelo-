@@ -3,19 +3,21 @@ import {readFile} from 'node:fs/promises';
 import {randomBytes,randomInt,scrypt as _scrypt,timingSafeEqual,createHash} from 'node:crypto';
 import {promisify} from 'node:util';
 import path from 'node:path';
+import {gzipSync} from 'node:zlib';
 import pg from 'pg';
 import {ZONAS,TARIFAS,cotizar} from './precio.js';
 import {crearGeo,recta} from './geo.js';
 import {simular,salida,retiro} from './simular.js';
 import {DOCS,REQUERIDOS,CON_FECHA,CLASES,DIAS_CONTROL,DIAS_AVISO,EJEMPLO} from './validar.js';
 import {INCENTIVOS,insignias} from './premios.js';
+import {crearSitio,origen,robot,LEGALES} from './sitio.js';
 import {FAQS,MENU,CASOS,decidir} from './bot.js';
 
 pg.types.setTypeParser(20,Number);      // bigint
 pg.types.setTypeParser(1700,Number);    // numeric
 pg.types.setTypeParser(1082,s=>s);      // date, sin zona horaria
-const scrypt=promisify(_scrypt),WEB=path.resolve(import.meta.dirname,'../web');
-const MIME={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.woff2':'font/woff2'};
+const scrypt=promisify(_scrypt);
+const PAGINAS={'/':'Inicio','/cliente/':'App del cliente','/chofer/':'App del chofer','/seguir/':'Viaje compartido','/privacidad':'Privacidad','/terminos':'Términos','/arrepentimiento':'Arrepentimiento'};
 const PARADAS=3,TIPOS=['Retirar','Entregar'],MIN_FAVORITOS=3;
 const FRANJAS=['mañana','tarde'],PAGOS=['Efectivo','Transferencia'];
 const TICKET={kind:['Mejora','Problema','Idea'],area:['Cliente','Chofer','Backoffice','General'],priority:['Alta','Media','Baja'],status:['Nuevo','En análisis','En desarrollo','Listo','Descartado']};
@@ -55,7 +57,8 @@ function leerPedido(b){
   return p;
 }
 
-export async function createApp(db,{trustProxy=0,geo=crearGeo()}={}){
+export async function createApp(db,{trustProxy=0,geo=crearGeo(),url='',legales={}}={}){
+  const sitio=await crearSitio({url,legales});
   await db.query(await readFile(path.join(import.meta.dirname,'schema.sql'),'utf8'));
   await db.query(`insert into settings values('tarifas',$1) on conflict do nothing`,[TARIFAS]);
   if(!(await db.query('select 1 from settings where key=$1',['faqs_iniciales'])).rowCount){
@@ -67,7 +70,7 @@ export async function createApp(db,{trustProxy=0,geo=crearGeo()}={}){
   const evento=(c,trip,status,user,note=null)=>c.query('insert into events(trip_id,status,user_id,note) values($1,$2,$3,$4)',[trip,status,user,note]);
   const pub=u=>({id:u.id,role:u.role,name:u.name,phone:u.phone,available:u.available,vehicle:u.vehicle,plate:u.plate});
   const REP=u=>`(select json_build_object('trips',r.trips,'stars',r.stars,'votes',r.votes) from reputation r where r.user_id=${u})`,FOTO=u=>`(select key from photos where user_id=${u})`;
-  const yo=async u=>{const x=await one(`select ${REP('$1')} rep,${FOTO('$1')} photo`,[u.id]);return{...pub(u),...x,suspended:u.suspended,...insignias(u.role,x.rep??{})}};
+  const yo=async u=>{const x=await one(`select ${REP('$1')} rep,${FOTO('$1')} photo`,[u.id]);return{...pub(u),...x,suspended:u.suspended,terms:!!u.terms_at,...insignias(u.role,x.rep??{})}};
   const incentivos=async()=>({...INCENTIVOS,...(await one(`select value from settings where key='incentivos'`))?.value});
   const habilitado=async(id,c=db)=>!!await one('select 1 from enabled_drivers where user_id=$1',[id],c);
   /** Estado de cada documento de un chofer: aprobado, en revisión, por vencer, vencido, rechazado o falta. */
@@ -185,7 +188,8 @@ export async function createApp(db,{trustProxy=0,geo=crearGeo()}={}){
       ideas:await all(IDEAS+` order by i.status='Pendiente' desc,i.id desc limit 400`),
       support:await all(`select u.id,u.name,u.phone,u.role,${CHAT} messages,(select coalesce(json_agg(k order by k.id desc),'[]') from cases k where k.user_id=u.id) cases,(select count(*) from cases k where k.user_id=u.id and resolved_at is null) abiertos
         from users u join (select user_id,max(id) last from support_messages group by 1 order by 2 desc limit 200) l on l.user_id=u.id order by exists(select 1 from cases k where k.user_id=u.id and resolved_at is null) desc,l.last desc`),
-      faqs:await all('select * from faqs order by id'),
+      faqs:await all('select * from faqs order by id'),analitica:await analitica(),
+      solicitudes:await all('select * from requests order by resolved_at is null desc,id desc limit 200'),
       tickets:await all(`select k.*,u.name from_name,u.role from_role,i.body idea from tickets k left join ideas i on i.id=k.idea_id left join users u on u.id=i.user_id order by k.id desc limit 500`),
       totals:await one(`select count(*) n,coalesce(sum(total),0) billed from trips where status=5 and cancelled_by is null`)}}
 
@@ -216,17 +220,36 @@ export async function createApp(db,{trustProxy=0,geo=crearGeo()}={}){
     }catch(e){console.error('Mapa:',e.message)}
     return r}
 
+  /** Campo que las personas no ven: si viene completo, lo llenó un programa. */
+  const trampa=b=>{if(b.web)no(400,'No pudimos enviar el formulario. Probá de nuevo.')};
+  // Se junta en memoria y se guarda cada tanto, para no escribir en la base con cada visita.
+  let visitas=new Map();
+  const contar=(page,source)=>{const k=hoy()+'|'+page+'|'+source;visitas.set(k,(visitas.get(k)??0)+1)};
+  async function guardarVisitas(){const L=[...visitas].map(([k,n])=>[...k.split('|'),n]);visitas=new Map();if(!L.length)return;
+    await db.query('insert into visits select * from unnest($1::date[],$2::text[],$3::text[],$4::int[]) on conflict(day,page,source) do update set n=visits.n+excluded.n',[0,1,2,3].map(i=>L.map(x=>x[i])))}
+  const reloj=setInterval(()=>guardarVisitas().catch(e=>console.error('Visitas:',e.message)),30e3).unref();
+  async function analitica(){await guardarVisitas();const N=t=>`(select count(*)::int from ${t})`,D=dias=>`(now()-interval '${dias} days')`;
+    const total=dias=>one(`select coalesce(sum(n) filter(where page='Inicio'),0)::int inicio,coalesce(sum(n) filter(where page='App del cliente'),0)::int app,coalesce(sum(n) filter(where page='Viaje compartido'),0)::int compartidos,
+      ${N(`users where role='cliente' and created_at>${D(dias)}`)} cuentas,${N(`trips where created_at>${D(dias)}`)} pedidos,${N(`events where status=5 and at>${D(dias)}`)} entregados from visits where day>$1::date-${dias}`,[hoy()]);
+    return{d7:await total(7),d30:await total(30),origenes:await all(`select source,sum(n)::int n from visits where day>$1::date-30 and page in('Inicio','App del cliente') group by 1 order by 2 desc`,[hoy()])}}
+
   // [método, ruta, roles (null = pública), función]
   const R=[
   ['GET','/api/zonas',null,async()=>({zones:Object.keys(ZONAS),today:hoy()})],
-  ['POST','/api/registro',null,async({b,ip})=>{limit('reg'+ip,20);
+  ['POST','/api/registro',null,async({b,ip})=>{trampa(b);limit('reg'+ip,20);
     const n=text(b.name,'Nombre',80),ph=phone(b.phone),h=await hashPass(pass(b.password));
-    return login(await one(`insert into users(role,name,phone,pass) values('cliente',$1,$2,$3) returning *`,[n,ph,h]).catch(repetido))}],
+    return login(await one(`insert into users(role,name,phone,pass,terms_at) values('cliente',$1,$2,$3,case when $4 then now() end) returning *`,[n,ph,h,b.acepta===true]).catch(repetido))}],
   ['POST','/api/ingreso',null,async({b,ip})=>{const role=pick(b.role,['cliente','chofer','admin'],'Cuenta'),ph=phone(b.phone);
     limit('ip'+ip,60);limit(role+ph,10);
     const u=await one('select * from users where role=$1 and phone=$2 and active',[role,ph]);
     if(!u||!await checkPass(String(b.password??'').slice(0,100),u.pass))no(401,'El celular o la clave no coinciden.');
     tries.delete(role+ph);return login(u)}],
+  ['POST','/api/aceptar','*',async({u})=>{await db.query('update users set terms_at=coalesce(terms_at,now()) where id=$1',[u.id]);return{}}],
+  // Arrepentimiento y baja: sin ingresar, con un código en el momento (resolución publicada en el Boletín Oficial el 4/9/2025).
+  ['POST','/api/arrepentimiento',null,async({b,ip})=>{trampa(b);limit('arr'+ip,10);const kind=pick(b.kind,['Arrepentimiento','Baja'],'Qué necesitás'),ph=phone(b.phone);
+    const x=[kind,ph,b.pedido?text(b.pedido,'Número de pedido',10):null,b.detail?text(b.detail,'Comentario',500):''],codigo=kind[0]+'-'+randomBytes(4).toString('hex').toUpperCase();
+    await db.query('insert into requests(kind,phone,trip,detail,code) values($1,$2,$3,$4,$5)',[...x,codigo]);return{codigo}}],
+  ['POST','/api/arrepentimiento/:id/resolver','admin',async({id})=>{await db.query('update requests set resolved_at=now() where id=$1 and resolved_at is null',[int(id,'Pedido',1,2**31)]);return{}}],
   ['POST','/api/salir','*',async({token})=>{await db.query('delete from sessions where token_hash=$1',[sha(token)]);return{}}],
   ['GET','/api/estado','*',({u})=>estado(u)],
   ['POST','/api/clave','*',async({u,b,token})=>{limit('clave'+u.id,10);
@@ -315,7 +338,7 @@ export async function createApp(db,{trustProxy=0,geo=crearGeo()}={}){
     if(u.role==='cliente')await db.query(`update users u set suspended='Promedio menor a 4 estrellas.',available=false where id=$1 and suspended is null
       and(select count(*)>=3 and avg(stars)<4 from trips where driver_id=u.id and stars is not null and created_at>coalesce(u.reviewed_at,'-infinity'))`,[t.driver_id]);
     return{}}],
-  ['POST','/api/pedidos/:id/mensajes','*',async({u,id,b})=>{const t=await mio(id,u);
+  ['POST','/api/pedidos/:id/mensajes','*',async({u,id,b})=>{const t=await mio(id,u);if(u.role!=='admin')limit('msj'+u.id,90);
     if(!vivo(t)&&u.role!=='admin')no(409,'El chat de este pedido está cerrado.');
     await db.query('insert into messages(trip_id,user_id,body) values($1,$2,$3)',[t.id,u.id,text(b.body,'Mensaje',500)]);return{}}],
   ['POST','/api/pedidos/:id/asignar','admin',({u,id,b})=>tx(async c=>{
@@ -428,32 +451,45 @@ export async function createApp(db,{trustProxy=0,geo=crearGeo()}={}){
     if(req.method==='POST')ctx.b=await body(req,url.pathname==='/api/foto'?250000:/^\/api\/(documentos|disponible|pedidos\/\d+\/avanzar)$/.test(url.pathname)?1.2e6:url.pathname==='/api/pedidos'?2.4e6:undefined);
     return r.fn(ctx)}
 
-  return http.createServer(async(req,res)=>{
-    const send=(code,data,type='application/json; charset=utf-8',h={})=>{res.writeHead(code,{'content-type':type,'x-content-type-options':'nosniff','referrer-policy':'strict-origin-when-cross-origin',...h});res.end(data)};
+  const web=http.createServer(async(req,res)=>{
+    const send=(code,data='',type='application/json; charset=utf-8',h={})=>{
+      if(type.startsWith('application/json')&&data.length>1400&&/\bgzip\b/.test(req.headers['accept-encoding']??'')){data=gzipSync(data,{level:5});h={...h,'content-encoding':'gzip',vary:'accept-encoding'}}
+      res.writeHead(code,{'content-type':type,...(sitio.publico&&{'strict-transport-security':'max-age=15552000'}),'permissions-policy':'camera=(self), geolocation=(self), microphone=()','x-content-type-options':'nosniff','referrer-policy':'strict-origin-when-cross-origin',...h});res.end(data)};
     try{
       const url=new URL(req.url,'http://x');
       if(url.pathname==='/salud')return send(200,'{"ok":true}');
+      // Con dirección pública todo va por https; el proxy avisa cómo llegó el pedido.
+      if(sitio.publico&&trustProxy&&(req.headers['x-forwarded-proto']??'').split(',').at(-trustProxy)?.trim()==='http')
+        return['GET','HEAD'].includes(req.method)?send(301,'','text/plain; charset=utf-8',{location:sitio.base+url.pathname+url.search}):send(403,'{"error":"Usá la dirección con https."}');
       if(url.pathname.startsWith('/api/')){
         // Las apps Android llaman desde otro origen; la sesión viaja en un encabezado, no en cookies.
         res.setHeader('access-control-allow-origin','*');res.setHeader('access-control-allow-headers','authorization,content-type');
         if(req.method==='OPTIONS')return send(204);
         return send(200,JSON.stringify(await api(req,url)),undefined,{'cache-control':'no-store'})}
       const foto=url.pathname.match(/^\/foto\/([\w-]{24})\.jpg$/);
-      if(foto){const f=await one('select data from photos where key=$1 union all select data from trip_photos where key=$1',[foto[1]]);return f?send(200,f.data,'image/jpeg',{'cache-control':'private, max-age=86400'}):send(404,'No existe.','text/plain; charset=utf-8')}
-      if(url.pathname==='/')return send(302,'',undefined,{location:'/cliente/'});
-      const file=path.join(WEB,decodeURIComponent(url.pathname)+(url.pathname.endsWith('/')?'index.html':''));
-      const type=MIME[path.extname(file)];if(!file.startsWith(WEB+path.sep)||!type)return send(404,'No existe.','text/plain; charset=utf-8');
-      send(200,await readFile(file),type,{'cache-control':'no-cache','x-frame-options':'DENY','content-security-policy':"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https://tile.openstreetmap.org; base-uri 'none'; form-action 'self'"});
+      if(foto){const f=await one('select data from photos where key=$1 union all select data from trip_photos where key=$1',[foto[1]]);return f?send(200,f.data,'image/jpeg',{'cache-control':'private, max-age=86400','x-robots-tag':'noindex'}):send(404,'No existe.','text/plain; charset=utf-8')}
+      if(!['GET','HEAD'].includes(req.method))return send(405,'No existe.','text/plain; charset=utf-8',{allow:'GET, HEAD'});
+      const p=decodeURIComponent(url.pathname),a=p.includes('\0')?null:await sitio.buscar(p);
+      if(a?.ir)return send(301,'','text/plain; charset=utf-8',{location:a.ir+url.search});
+      if(!a){if(!(req.headers.accept??'').includes('text/html'))return send(404,'No existe.','text/plain; charset=utf-8');const n=sitio.noExiste();return send(404,n.data,n.type,n.extra)}
+      const pagina=PAGINAS[p],de=pagina&&req.method==='GET'&&!robot(req.headers['user-agent'])&&origen(req.headers.referer,req.headers.host?.split(':')[0]);if(de)contar(pagina,de);
+      const h={...a.extra,etag:a.etag,vary:'accept-encoding'};if(req.headers['if-none-match']===a.etag)return send(304,'',a.type,h);
+      const[enc,data]=sitio.variante(a,req.headers['accept-encoding']);send(200,data,a.type,{...h,...(enc&&{'content-encoding':enc})});
     }catch(e){
       if(e instanceof Falla)return send(e.code,JSON.stringify({error:e.message}));
-      if(e.code==='ENOENT'||e instanceof URIError)return send(404,'No existe.','text/plain; charset=utf-8');
+      if(e instanceof URIError)return send(404,'No existe.','text/plain; charset=utf-8');
       console.error(e);if(!res.headersSent)send(500,JSON.stringify({error:'Algo falló de nuestro lado. Probá de nuevo.'}))}
   });
+  web.on('close',()=>{clearInterval(reloj);guardarVisitas().catch(()=>{})});return web;
 }
 /** Crea el primer usuario del backoffice si no hay ninguno. */
 export async function primerAdmin(db,ph,pw){
   if((await db.query(`select 1 from users where role='admin'`)).rowCount)return false;
   await db.query(`insert into users(role,name,phone,pass) values('admin','Soporte',$1,$2)`,[phone(ph),await hashPass(pass(pw))]);return true}
+/** Motivos para no arrancar con una dirección pública: cuentas con claves conocidas o textos legales sin completar. */
+export async function faltaParaPublicar(db,legales){const F=Object.entries(LEGALES).filter(([k])=>!legales[k]).map(([k,v])=>`Falta ${k} (${v}).`);
+  for(const u of(await db.query(`select phone,pass from users where active and phone in('1100000000','1100000001','1100000002','1100000003')`)).rows)if(await checkPass('prueba123',u.pass))F.push(`La cuenta de prueba ${u.phone} está activa con una clave conocida.`);
+  return F}
 /** Documentos de ejemplo aprobados, por un año. Solo para pruebas. */
 export async function docsDeEjemplo(db,id){const v=(await db.query(`select vehicle from users where id=$1 and role='chofer'`,[id])).rows[0]?.vehicle;if(v==null)return;
   await db.query('delete from documents where user_id=$1',[id]);
@@ -465,7 +501,7 @@ export async function datosDePrueba(db){
   const ejemplos=async()=>{for(const u of(await db.query(`select id from users u where role='chofer' and phone in('1100000001','1100000002') and not exists(select 1 from documents d where d.user_id=u.id)`)).rows)await docsDeEjemplo(db,u.id)};
   if((await db.query('select 1 from users limit 1')).rowCount){await ejemplos();return false}
   const h=await hashPass('prueba123');
-  await db.query(`insert into users(role,name,phone,pass,vehicle,plate) values
-    ('admin','Soporte','1100000000',$1,null,null),('chofer','Chofer 1','1100000001',$1,0,'AA000AA'),
-    ('chofer','Chofer 2','1100000002',$1,1,'AA000BB'),('cliente','Cliente de prueba','1100000003',$1,null,null)`,[h]);
+  await db.query(`insert into users(role,name,phone,pass,vehicle,plate,terms_at) values
+    ('admin','Soporte','1100000000',$1,null,null,now()),('chofer','Chofer 1','1100000001',$1,0,'AA000AA',now()),
+    ('chofer','Chofer 2','1100000002',$1,1,'AA000BB',now()),('cliente','Cliente de prueba','1100000003',$1,null,null,now())`,[h]);
   await ejemplos();return true}

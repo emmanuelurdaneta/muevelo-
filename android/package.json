@@ -1,1 +1,1 @@
-{"name":"fletes-android","private":true,"version":"0.8.0","type":"module","dependencies":{"@capacitor/android":"8.7.2","@capacitor/cli":"8.7.2","@capacitor/core":"8.7.2"}}
+{"name":"fletes-android","private":true,"version":"0.9.0","type":"module","dependencies":{"@capacitor/android":"8.7.2","@capacitor/cli":"8.7.2","@capacitor/core":"8.7.2"}}

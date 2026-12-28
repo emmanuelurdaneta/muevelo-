@@ -64,3 +64,4 @@ form.say{grid-template-columns:1fr auto;gap:8px}
 .tira{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}.tira img{width:92px;height:92px;object-fit:cover;border-radius:10px;border:1px solid var(--line);display:block}.tira span{position:relative}.tira span button{position:absolute;top:2px;right:2px;min-height:36px;width:36px;padding:0}
 .fotos{gap:6px}.fotos>button{justify-self:start}.atajos{grid-column:1/-1}.atajos button{border-radius:20px;min-height:40px}.atajos button.link{padding-left:0}.atajos input{flex:1}.atajos:empty{display:none}
 .pin.pp span{background:#5b3a9e}.lado>.todo{grid-column:1/-1;align-items:end}
+.trampa{position:absolute!important;left:-9999px}.legales{display:flex;flex-wrap:wrap;gap:4px 20px}.legales a{display:inline-flex;align-items:center;min-height:44px}#login{align-content:start}.check span{font-weight:400;font-size:15px}
