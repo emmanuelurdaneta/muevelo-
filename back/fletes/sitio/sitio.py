@@ -11,6 +11,7 @@ from ..cuentas.iniciales import LEGALES
 
 AQUI = Path(__file__).parent
 WEB = AQUI.parents[2] / 'web'
+BACKOFFICE = AQUI.parents[2] / 'front' / 'dist'  # lo arma "npm run build" en front/
 MIME = {
     '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml',
     '.woff2': 'font/woff2', '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json'}
@@ -100,10 +101,11 @@ class Sitio:
             return p + '/'
         if p != '/' and p.endswith('/') and p[:-1] in self._memoria and p[:-1] in PUBLICAS.values():
             return p[:-1]
-        f = (WEB / (p.lstrip('/') + ('index.html' if p.endswith('/') else ''))).resolve()
+        carpeta, resto = (BACKOFFICE, p.removeprefix('/admin/')) if p.startswith('/admin/') else (WEB, p.lstrip('/'))
+        f = (carpeta / (resto + ('index.html' if p.endswith('/') else ''))).resolve()
         tipo = MIME.get(f.suffix)
         try:
-            if not tipo or not f.is_relative_to(WEB) or not f.is_file():
+            if not tipo or not f.is_relative_to(carpeta) or not f.is_file():
                 return None
         except OSError:  # nombre demasiado largo
             return None
@@ -111,6 +113,6 @@ class Sitio:
         if f.suffix == '.html':
             datos, extra = self._poner(datos.decode()).encode(), {**self._html, 'x-robots-tag': 'noindex'}
         # Lo que no cambia casi nunca se guarda un mes en el navegador; el resto se revalida.
-        fijo = f.suffix == '.woff2' or p.startswith('/comun/leaflet/')
+        fijo = f.suffix == '.woff2' or p.startswith(('/comun/leaflet/', '/admin/assets/'))
         a = self._memoria[p] = Archivo(datos, tipo, {**extra, 'cache-control': 'public, max-age=2592000' if fijo else 'no-cache'})
         return a

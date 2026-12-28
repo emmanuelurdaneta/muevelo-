@@ -3,7 +3,8 @@
 App del cliente, app del chofer y backoffice web para fletes en la Ciudad de Buenos Aires, sobre un mismo servidor.
 
 - `back/`: servidor Python (FastAPI) y base PostgreSQL, separado por módulos. `esquema.sql` se aplica solo al arrancar. Ver [ARQUITECTURA.md](ARQUITECTURA.md).
-- `web/cliente`, `web/chofer`, `web/admin`: las tres pantallas. También funcionan desde el navegador en `/cliente/`, `/chofer/` y `/admin/`.
+- `front/`: backoffice en React, en `/admin/`.
+- `web/cliente`, `web/chofer`: las pantallas del cliente y del chofer. También funcionan desde el navegador en `/cliente/` y `/chofer/`.
 - `web/seguir`: página pública para ver un flete con un enlace.
 - `android/`: arma las dos apps Android con Capacitor a partir de `web/`.
 - `test/`: pruebas de la API completa. `back/pruebas/`: pruebas de cada pieza.
@@ -43,7 +44,7 @@ Las dos borran por completo la base indicada: no usar la real.
 pip install -r back/requirements-pruebas.txt
 cd back && TEST_DATABASE_URL=postgres://.../fletes_test python -m pytest
 ```
-Las de `test/` levantan el servidor y le hablan como las apps. Requieren Node 22: `npm install` y `TEST_DATABASE_URL=... npm test`. `PYTHON` indica qué Python usar.
+Las de `test/` necesitan el backoffice armado (`npm install` y `npm run build` en `front/`). Levantan el servidor y le hablan como las apps. Requieren Node 22: `npm install` y `TEST_DATABASE_URL=... npm test`. `PYTHON` indica qué Python usar.
 
 ## Mapa
 Usa servicios gratuitos, sin claves: mapa de OpenStreetMap, direcciones, sugerencias y barrio de USIG (Gobierno de la Ciudad), con Georef (Estado argentino) de respaldo, y recorridos del servidor público de OSRM. El servidor les envía las direcciones y coordenadas de cada pedido. Sirven para probar; OpenStreetMap y OSRM pueden cortar el acceso si hay mucho uso, así que con clientes reales hay que contratar o instalar los propios (`OSRM_URL` en `.env.example` y `TESELAS` en `web/comun/mapa.js`).
