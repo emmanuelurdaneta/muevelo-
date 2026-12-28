@@ -100,12 +100,14 @@ create table if not exists documents(
   kind text not null, data bytea, expires date, category text,
   status text not null default 'Pendiente' check(status in('Pendiente','Aprobado','Rechazado')), note text, at timestamptz not null default now());
 create index if not exists documents_user on documents(user_id,kind);
--- Un chofer puede trabajar si tiene los 8 documentos aprobados y vigentes, y la licencia alcanza para su vehículo.
+-- Un chofer puede trabajar si tiene los 7 documentos aprobados y vigentes, y la licencia alcanza para su vehículo.
 create or replace view enabled_drivers as select u.id user_id from users u where u.role='chofer' and u.active and u.suspended is null and (
   select count(distinct d.kind) from documents d where d.user_id=u.id and d.status='Aprobado'
-    and d.kind in('dni','selfie','licencia_frente','licencia_dorso','cedula','vtv','seguro','antecedentes')
+    and d.kind in('dni','selfie','licencia_frente','licencia_dorso','cedula','vtv','seguro')
     and (d.expires is null or d.expires>=(now() at time zone 'America/Argentina/Buenos_Aires')::date)
-    and (d.kind<>'licencia_frente' or u.vehicle=0 or d.category in('C1','C2','C3','E1')))=8;
+    and (d.kind<>'licencia_frente' or u.vehicle=0 or d.category in('C1','C2','C3','E1')))=7;
+-- Los antecedentes penales no se piden ni se guardan: la Ley 25.326 (art. 7) reserva su tratamiento a autoridades públicas.
+delete from documents where kind='antecedentes';
 -- Personas que no quieren volver a cruzarse, código de retiro y descuentos.
 create table if not exists blocks(user_id bigint references users on delete cascade, blocked_id bigint references users on delete cascade, primary key(user_id,blocked_id));
 alter table trips add column if not exists code text, add column if not exists discount integer not null default 0, add column if not exists refunded_at timestamptz;

@@ -133,11 +133,11 @@ test('simulación: el auto se mueve según el estado',async()=>{
 test('validación: documentos, vencimientos, selfie y suspensión',async()=>{
   const jpg=Buffer.concat([Buffer.from([0xff,0xd8,0xff]),Buffer.alloc(500)]).toString('base64'),luego=new Date(Date.now()+400*864e5).toISOString().slice(0,10);
   const{id}=await call(adm,'/api/choferes',{name:'Nueva',phone:'1100000009',vehicle:1,plate:'x1',password:'clave-chofer'}),t=(await call('','/api/ingreso',{role:'chofer',phone:'1100000009',password:'clave-chofer'})).token;
-  assert.equal((await call(t,'/api/disponible',{available:true})).code,403);let S=await call(t,'/api/estado');assert.ok(!S.user.enabled&&S.documentos.length===8&&S.documentos.every(d=>d.state==='Falta'));
+  assert.equal((await call(t,'/api/disponible',{available:true})).code,403);let S=await call(t,'/api/estado');assert.ok(!S.user.enabled&&S.documentos.length===7&&S.documentos.every(d=>d.state==='Falta'));
   const sub=(kind,x={})=>call(t,'/api/documentos',{kind,data:jpg,expires:luego,...x});
   assert.equal((await sub('licencia_frente',{category:'B1'})).code,400,'camión con licencia de auto');assert.equal((await sub('vtv',{expires:'2020-01-01'})).code,400);assert.equal((await sub('dni',{data:'eA=='})).code,400);
   for(const d of S.documentos)assert.equal((await sub(d.kind,{category:'C1'})).code,200,d.kind);
-  const lg=async()=>(await call(adm,'/api/estado')).drivers.find(d=>d.id===id);let R=(await lg()).revisar;assert.equal(R.length,8);
+  const lg=async()=>(await call(adm,'/api/estado')).drivers.find(d=>d.id===id);let R=(await lg()).revisar;assert.equal(R.length,7);
   assert.equal((await call(t,'/api/documentos/'+R[0].id)).code,403,'solo el backoffice ve las imágenes');assert.equal((await call('','/api/documentos/'+R[0].id)).code,401);assert.equal((await call(adm,'/api/documentos/'+R[0].id)).data,jpg);
   assert.equal((await call(adm,'/api/documentos/'+R[0].id,{ok:false})).code,400,'pide motivo');await call(adm,'/api/documentos/'+R[0].id,{ok:false,note:'Borrosa'});assert.equal((await call(adm,'/api/documentos/'+R[0].id)).code,404,'se borra la imagen');
   for(const x of R.slice(1))assert.equal((await call(adm,'/api/documentos/'+x.id,{ok:true})).code,200);S=await call(t,'/api/estado');assert.ok(!S.user.enabled);assert.equal(S.documentos.find(d=>d.state==='Rechazado').note,'Borrosa');

@@ -58,7 +58,7 @@ La ubicación del chofer se guarda solo con un flete en curso, si él la activa.
 - **Soporte**: `server/bot.js` reconoce palabras clave y responde en el momento, sin inteligencia artificial ni costo. También resuelve: cancela un pedido, busca otro chofer o libera un flete, siempre con confirmación y antes de la carga. Lo que no puede resolver queda como caso en el backoffice. Las preguntas frecuentes se editan en la pestaña Bot.
 
 ## Validación, seguridad e incentivos
-- **Choferes**: suben 8 documentos desde "Mi perfil" y soporte aprueba (✓) o rechaza (✗) cada uno en el backoffice. Sin los 8 aprobados y vigentes no reciben viajes (vista `enabled_drivers`). Cada 7 días se pide una selfie de control. Con promedio menor a 4 en 3 o más calificaciones, la cuenta se suspende sola.
+- **Choferes**: suben 7 documentos desde "Mi perfil" y soporte aprueba (✓) o rechaza (✗) cada uno en el backoffice. Sin los 7 aprobados y vigentes no reciben viajes (vista `enabled_drivers`). Cada 7 días se pide una selfie de control. Con promedio menor a 4 en 3 o más calificaciones, la cuenta se suspende sola.
 - Las imágenes se guardan en la base y solo se entregan con sesión del backoffice. Al rechazar o reemplazar un documento se borra la imagen. **Son datos personales: hasta publicar el servidor con https, usar solo documentos de ejemplo.** Con `DATOS_DE_PRUEBA=true` el backoffice puede completarlos.
 - **Viaje**: el cliente le dicta al chofer un código de 4 números al retirar. Ambos tienen botón de emergencia y pueden pedir no volver a cruzarse.
 - **Incentivos**: insignias por fletes y estrellas, y un descuento en el segundo flete del cliente, con tope mensual. El chofer cobra menos ese día y el backoffice muestra cuánto reintegrarle.

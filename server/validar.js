@@ -1,5 +1,5 @@
 // Documentos que se piden a cada chofer. Las reglas para estar habilitado están en la vista enabled_drivers de schema.sql.
-export const DOCS={dni:'DNI',selfie:'Selfie',licencia_frente:'Licencia, frente',licencia_dorso:'Licencia, dorso',cedula:'Cédula del vehículo',vtv:'VTV',seguro:'Seguro que cubra carga',antecedentes:'Antecedentes penales',control:'Selfie de control'};
+export const DOCS={dni:'DNI',selfie:'Selfie',licencia_frente:'Licencia, frente',licencia_dorso:'Licencia, dorso',cedula:'Cédula del vehículo',vtv:'VTV',seguro:'Seguro que cubra carga',control:'Selfie de control'};
 export const REQUERIDOS=Object.keys(DOCS).filter(k=>k!=='control');
 export const CON_FECHA=['licencia_frente','vtv','seguro'];
 /** Clases de licencia que sirven para cada vehículo. Fuente: argentina.gob.ar, clases y subclases. */
