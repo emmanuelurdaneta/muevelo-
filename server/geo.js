@@ -37,8 +37,8 @@ export function crearGeo({usig=process.env.USIG_URL||'https://servicios.usig.bue
       L=L.filter(d=>d.lat);let m=L.length===1?L[0]:L.find(d=>plano(d.nombre)===plano(dir));
       if(!m&&zona){const c=centro(zona),x=L.toSorted((a,b)=>recta(a,c)-recta(b,c))[0];if(x&&recta(x,c)<3.5)m=x}
       return m?{...m,zona:await barrio(m)}:null},
-    /** Devuelve {km,min,linea:[[lat,lon],…]}. */
-    async ruta(a,b){const f=p=>p.lon.toFixed(5)+','+p.lat.toFixed(5);
-      return guardar('r'+f(a)+f(b),()=>turno(async()=>{const r=(await pedir(`${osrm}/route/v1/driving/${f(a)};${f(b)}?overview=full&geometries=geojson`)).routes?.[0];
+    /** Recorrido que pasa por los puntos en orden. Devuelve {km,min,linea:[[lat,lon],…]}. */
+    async ruta(...puntos){const f=puntos.map(p=>p.lon.toFixed(5)+','+p.lat.toFixed(5)).join(';');
+      return guardar('r'+f,()=>turno(async()=>{const r=(await pedir(`${osrm}/route/v1/driving/${f}?overview=full&geometries=geojson`)).routes?.[0];
         return r?{km:r.distance/1000,min:Math.round(r.duration/60),linea:r.geometry.coordinates.map(([x,y])=>[+y.toFixed(5),+x.toFixed(5)])}:null}))}};
 }

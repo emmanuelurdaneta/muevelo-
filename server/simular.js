@@ -17,6 +17,6 @@ export function avance(linea,f){const L=linea.slice(1).map((p,i)=>dist(linea[i],
 export function simular(t,ahora=Date.now()){
   if(t.cancelled_by||t.status<2||t.status>4)return t;
   const ev=t.events.findLast(e=>e.status===t.status),seg=(ahora-new Date(ev?.at??ahora))/1000;
-  const linea=t.status===2?t.approach?.linea??[salida(t),retiro(t)]:t.status===3?[retiro(t),retiro(t)]:t.route??[retiro(t),entrega(t)];
+  const linea=t.status===2?t.approach?.linea??[salida(t),retiro(t)]:t.status===3?[retiro(t),retiro(t)]:t.route??[retiro(t),...(t.stops??[]).map(s=>punto(s.lat,s.lon,s.zone)),entrega(t)];
   const f=t.status===3?1:seg/duracion(linea),[lat,lon]=avance(linea,f);
   return{...t,driver_loc:{lat,lon,at:new Date(ahora),moving:f<1,sim:true}}}

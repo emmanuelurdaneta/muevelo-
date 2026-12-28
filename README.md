@@ -41,6 +41,10 @@ La ubicación del chofer se guarda solo con un flete en curso, si él la activa.
 - **Fotos**: hasta 4 de la carga al pedir, una al retirar y una al entregar. Se guardan en la base (`trip_photos`). Cada una se abre con una dirección imposible de adivinar, sin pedir ingreso.
 - **Compartir**: el cliente crea un enlace `/seguir/#clave`. Muestra estado, mapa, nombre de pila del chofer, vehículo y patente; no muestra teléfonos, precio ni chat. Se puede apagar, y deja de andar un día después de terminar. Fuera de la red de la casa funciona recién con el servidor publicado.
 
+## Paradas y chofer favorito
+- **Paradas**: hasta 3 entre el retiro y la entrega, para retirar o entregar. El precio usa los kilómetros del recorrido entero, y en Tarifas se puede sumar un monto por parada (empieza en $0).
+- **Favoritos**: el cliente los elige al terminar un flete. Sus pedidos los ven primero solo ellos, durante 3 minutos o hasta que todos digan que no pueden. Si ninguno está disponible, los ven todos desde el principio.
+
 ## Ayuda, sugerencias y tickets
 - **Sugerencias**: en el backoffice se aceptan (✓, crea el ticket) o se descartan (✗). La persona ve cuándo se aceptó y cuándo ya está en la app; una descartada le sigue figurando como enviada.
 - **Soporte**: `server/bot.js` reconoce palabras clave y responde en el momento, sin inteligencia artificial ni costo. También resuelve: cancela un pedido, busca otro chofer o libera un flete, siempre con confirmación y antes de la carga. Lo que no puede resolver queda como caso en el backoffice. Las preguntas frecuentes se editan en la pestaña Bot.

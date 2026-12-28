@@ -15,8 +15,8 @@ export const ESTADOS=['Pedido','Aceptado','En camino al retiro','Cargando','En v
 export const vivo=t=>t.status<5&&!t.cancelled_by;
 export const estado=t=>t.cancelled_by?'Cancelado':ESTADOS[t.status];
 export const cuando=t=>t.day?`${t.day.split('-').reverse().join('/')} a la ${t.slot}`:'Lo antes posible';
-export const extras=t=>[VEHICULOS[t.vehicle],`unos ${t.km} km`,t.helper&&'con ayudante',t.floors&&`${t.floors} ${t.floors>1?'pisos':'piso'} por escalera`].filter(Boolean).join(', ');
-export const ruta=t=>html`<div class="route"><b>Retiro</b><span>${t.from_addr}, ${t.from_zone}</span><b>Entrega</b><span>${t.to_addr}, ${t.to_zone}</span></div>`;
+export const extras=t=>[VEHICULOS[t.vehicle],`unos ${t.km} km`,t.stops?.length&&`${t.stops.length} ${t.stops.length>1?'paradas':'parada'}`,t.helper&&'con ayudante',t.floors&&`${t.floors} ${t.floors>1?'pisos':'piso'} por escalera`].filter(Boolean).join(', ');
+export const ruta=t=>html`<div class="route"><b>Retiro</b><span>${t.from_addr}, ${t.from_zone}</span>${(t.stops??[]).map((s,i)=>html`<b>Parada ${i+1}</b><span>${s.kind} en ${s.addr&&s.addr+', '}${s.zone}${s.done_at&&html` <span class="mut">(lista, ${hora(s.done_at).slice(-5)})</span>`}</span>`)}<b>Entrega</b><span>${t.to_addr}, ${t.to_zone}</span></div>`;
 export const detalle=l=>l.map(x=>html`<div class="row mut"><span>${x[0]}</span><span>${money(x[1])}</span></div>`);
 export const pasos=t=>html`<ol>${ESTADOS.map((s,i)=>{const e=t.events.findLast(e=>e.status===i);return html`<li class="${i<=t.status?'ok':''}"><span>${s}${i<=t.status&&e?.note==='Sin foto'&&html` <span class="mut">(sin foto)</span>`}</span><span>${i<=t.status&&e?hora(e.at):''}</span></li>`})}</ol>`;
 const num=n=>n.toLocaleString('es-AR',{maximumFractionDigits:1});

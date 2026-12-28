@@ -178,6 +178,23 @@ test('fotos del flete, enlace para seguirlo y direcciones guardadas',async()=>{
   const b=(await pedir(cli2)).id,k2=(await call(cli2,`/api/pedidos/${b}/compartir`,{})).key;await call(cli2,`/api/pedidos/${b}/compartir`,{no:true});assert.equal((await call('','/api/seguir',{key:k2})).code,404,'se puede apagar');await call(cli2,`/api/pedidos/${b}/cancelar`,{});
   const L=async()=>(await call(cli2,'/api/estado')).lugares;await call(cli2,'/api/lugares',{name:'Casa',addr:'Corrientes Av. 1234',unit:'3B'});await call(cli2,'/api/lugares',{name:'Casa',addr:'Santa Fe Av. 3200'});let p=await L();assert.deepEqual(p.map(x=>[x.name,x.addr,x.unit]),[['Casa','Santa Fe Av. 3200','']]);
   await call(cli,`/api/lugares/${p[0].id}/borrar`,{});assert.equal((await L()).length,1);await call(cli2,`/api/lugares/${p[0].id}/borrar`,{});assert.equal((await L()).length,0)});
+test('paradas intermedias y chofer favorito',async()=>{
+  const stops=[{kind:'Entregar',addr:'Rivadavia 5000',zone:'Caballito',unit:'2A'},{kind:'Retirar',addr:'Boedo 700',zone:'Boedo'}];
+  assert.equal((await pedir(cli2,{stops:Array(4).fill(stops[0])})).code,400);assert.equal((await pedir(cli2,{stops:[{...stops[0],kind:'x'}]})).code,400);
+  assert.equal((await call(cli2,'/api/cotizar',{...pedido,stops:[{kind:'Entregar',addr:''}]})).total,null);
+  const sin=await call(cli2,'/api/cotizar',pedido),con=await call(cli2,'/api/cotizar',{...pedido,stops});assert.ok(con.km>sin.km&&con.total>sin.total);assert.equal(con.stops.length,2);
+  const rates=(await call(adm,'/api/estado')).rates;assert.equal(rates.parada,0);await call(adm,'/api/tarifas',{...rates,parada:3000});assert.equal((await call(cli2,'/api/cotizar',{...pedido,stops})).total,con.total+6000);await call(adm,'/api/tarifas',rates);
+  const{id}=await pedir(cli2,{stops}),de=async(t,i)=>(await call(t,'/api/estado')).offers.find(o=>o.id===i),o=await de(ch1,id);assert.deepEqual(o.stops.map(s=>[s.kind,s.zone,s.addr]),[['Entregar','Caballito',undefined],['Retirar','Boedo',undefined]],'sin dirección antes de aceptar');assert.equal(o.favorito,false);
+  assert.equal((await call(cli2,`/api/pedidos/${id}/favorito`,{})).code,409);await call(ch1,`/api/pedidos/${id}/aceptar`,{});for(const from of[1,2,3])await call(ch1,`/api/pedidos/${id}/avanzar`,{from});
+  assert.equal((await call(ch1,`/api/pedidos/${id}/parada`,{n:1})).code,409);assert.equal((await call(ch1,`/api/pedidos/${id}/parada`,{n:0})).code,200);assert.equal((await call(ch1,`/api/pedidos/${id}/parada`,{n:0})).code,409,'doble toque');
+  const t=(await call(cli2,'/api/estado')).trips.find(t=>t.id===id);assert.equal(t.stops[0].addr,'Rivadavia 5000, 2A');assert.ok(t.stops[0].done_at&&!t.stops[1].done_at);await call(ch1,`/api/pedidos/${id}/parada`,{n:1});await call(ch1,`/api/pedidos/${id}/avanzar`,{from:4});
+  // Favorito: lo ve primero; si no puede, lo ven los demás en el momento.
+  const otro=async v=>db.query('update users set available=$2,vehicle=1 where id=$1',[ids.b,v]);await otro(true);assert.equal((await call(cli,`/api/pedidos/${id}/favorito`,{})).code,404);assert.equal((await call(cli2,`/api/pedidos/${id}/favorito`,{})).code,200);assert.equal((await call(cli2,'/api/estado')).favoritos.length,1);
+  const a=(await pedir(cli2)).id;assert.equal((await de(ch1,a)).favorito,true);assert.equal(await de(ch2,a),undefined);assert.equal((await call(ch2,'/api/aviso')).offers.some(o=>o.id===a),false);assert.equal((await call(ch2,`/api/pedidos/${a}/aceptar`,{})).code,409);
+  assert.ok((await call(cli2,'/api/estado')).trips.find(t=>t.id===a).first_until);await call(ch1,`/api/pedidos/${a}/rechazar`,{});assert.ok(await de(ch2,a));await call(cli2,`/api/pedidos/${a}/cancelar`,{});
+  const v=(await pedir(cli2)).id;await db.query(`update trips set first_until=now()-interval '1 second' where id=$1`,[v]);assert.ok(await de(ch2,v),'vence a los minutos');await call(cli2,`/api/pedidos/${v}/cancelar`,{});
+  await call(ch1,'/api/disponible',{available:false});const w=(await pedir(cli2)).id;assert.ok(await de(ch2,w),'favorito en pausa');await call(cli2,`/api/pedidos/${w}/cancelar`,{});await call(ch1,'/api/disponible',{available:true});
+  await call(cli2,`/api/favoritos/${ids.a}/borrar`,{});assert.equal((await call(cli2,'/api/estado')).favoritos.length,0)});
 test('foto del chofer',async()=>{
   assert.equal((await call(ch1,'/api/foto',{data:Buffer.from('<svg>'.repeat(50)).toString('base64')})).code,400);assert.equal((await call(cli,'/api/foto',{data:''})).code,403);
   const jpg=Buffer.concat([Buffer.from([0xff,0xd8,0xff]),Buffer.alloc(90000)]);assert.equal((await call(ch1,'/api/foto',{data:jpg.toString('base64')})).code,200);

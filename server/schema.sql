@@ -118,3 +118,8 @@ alter table trips add column if not exists share_key text unique;
 -- Direcciones guardadas por cada cliente.
 create table if not exists places(id bigint generated always as identity primary key, user_id bigint not null references users on delete cascade,
   name text not null, addr text not null, unit text not null default '', unique(user_id,name));
+-- Paradas entre el retiro y la entrega, en orden: [{kind,zone,addr,lat,lon,done_at}].
+alter table trips add column if not exists stops jsonb not null default '[]';
+-- Choferes favoritos de cada cliente. Hasta "first_until" el pedido lo ven solo ellos.
+create table if not exists favorites(client_id bigint not null references users on delete cascade, driver_id bigint not null references users on delete cascade, primary key(client_id,driver_id));
+alter table trips add column if not exists first_until timestamptz;

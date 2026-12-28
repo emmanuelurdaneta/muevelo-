@@ -51,19 +51,21 @@ export const ZONAS={
 };
 export const VEHICULOS=['Utilitario','Camión chico'];
 // Valores iniciales; se cambian desde el backoffice.
-export const TARIFAS={base0:50000,base1:80000,km:2000,incluidos:3,ayudante:30000,piso:10000,comision:0};
+export const TARIFAS={base0:50000,base1:80000,km:2000,incluidos:3,ayudante:30000,piso:10000,parada:0,comision:0};
 /** Distancia estimada entre los centros de dos barrios, con un 35 % extra por el recorrido en calles. */
 export function distancia(a,b){
   const [p,q]=[ZONAS[a],ZONAS[b]];
   const y=(p[0]-q[0])*111,x=(p[1]-q[1])*91.4;
   return Math.max(1,Math.round(Math.hypot(x,y)*1.35));
 }
-/** "km" es la distancia real si se ubicaron las dos direcciones; si no, se estima entre barrios. */
-export function cotizar(p,t,km=distancia(p.from_zone,p.to_zone)){
+const entreBarrios=z=>z.slice(1).reduce((s,x,i)=>s+distancia(z[i],x),0);
+/** "km" es la distancia real si se ubicaron todas las direcciones; si no, se estima entre barrios. Pasa por las paradas en orden. */
+export function cotizar(p,t,km=entreBarrios([p.from_zone,...(p.stops??[]).map(s=>s.zone),p.to_zone])){
   const extra=Math.max(0,km-t.incluidos);
   const lines=[[`${VEHICULOS[p.vehicle]} (hasta ${t.incluidos} km)`,t['base'+p.vehicle]]];
   if(extra)lines.push([`${extra} km extra`,extra*t.km]);
   if(p.helper)lines.push(['Ayudante',t.ayudante]);
+  if(p.stops?.length&&t.parada)lines.push([`${p.stops.length} ${p.stops.length>1?'paradas':'parada'}`,p.stops.length*t.parada]);
   if(p.floors)lines.push([`${p.floors} ${p.floors>1?'pisos':'piso'} por escalera`,p.floors*t.piso]);
   return{km,lines,total:Math.round(lines.reduce((s,l)=>s+l[1],0))};
 }

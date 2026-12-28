@@ -1,5 +1,5 @@
 import {$,html,put,app,money,vivo,estado,cuando,extras,ruta,detalle,pasos,contacto,chat,VEHICULOS,hora,aviso,sonar,mensajes,escribir,mascara,verClave,celular,fama,foto,pagar,dia,chapas,fotos} from '../comun/ui.js';
-const TAR=[['base0','Base utilitario ($)'],['base1','Base camión chico ($)'],['km','Km extra ($)'],['incluidos','Km incluidos'],['ayudante','Ayudante ($)'],['piso','Piso por escalera ($)'],['comision','Comisión (%)']];
+const TAR=[['base0','Base utilitario ($)'],['base1','Base camión chico ($)'],['km','Km extra ($)'],['incluidos','Km incluidos'],['ayudante','Ayudante ($)'],['piso','Piso por escalera ($)'],['parada','Cada parada ($)'],['comision','Comisión (%)']];
 import {crearMapa,deFlete,auto} from '../comun/mapa.js';
 const mapa=crearMapa(),COL=['Nuevo','En análisis','En desarrollo','Listo'],PRI=['Alta','Media','Baja'];
 let ponerCel,editTk=null,verIdeas='Pendiente',faq=null,area='Todas',conv=null,sel=null,tab='pedidos',edit=null,filtro='curso';
