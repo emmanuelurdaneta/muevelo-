@@ -40,10 +40,20 @@ La ubicación del chofer se guarda solo con un flete en curso, si él la activa.
 - **Sugerencias**: en el backoffice se aceptan (✓, crea el ticket) o se descartan (✗). La persona ve cuándo se aceptó y cuándo ya está en la app; una descartada le sigue figurando como enviada.
 - **Soporte**: `server/bot.js` reconoce palabras clave y responde en el momento, sin inteligencia artificial ni costo. También resuelve: cancela un pedido, busca otro chofer o libera un flete, siempre con confirmación y antes de la carga. Lo que no puede resolver queda como caso en el backoffice. Las preguntas frecuentes se editan en la pestaña Bot.
 
+## Validación, seguridad e incentivos
+- **Choferes**: suben 8 documentos desde "Mi perfil" y soporte aprueba (✓) o rechaza (✗) cada uno en el backoffice. Sin los 8 aprobados y vigentes no reciben viajes (vista `enabled_drivers`). Cada 7 días se pide una selfie de control. Con promedio menor a 4 en 3 o más calificaciones, la cuenta se suspende sola.
+- Las imágenes se guardan en la base y solo se entregan con sesión del backoffice. Al rechazar o reemplazar un documento se borra la imagen. **Son datos personales: hasta publicar el servidor con https, usar solo documentos de ejemplo.** Con `DATOS_DE_PRUEBA=true` el backoffice puede completarlos.
+- **Viaje**: el cliente le dicta al chofer un código de 4 números al retirar. Ambos tienen botón de emergencia y pueden pedir no volver a cruzarse.
+- **Incentivos**: insignias por fletes y estrellas, y un descuento en el segundo flete del cliente, con tope mensual. El chofer cobra menos ese día y el backoffice muestra cuánto reintegrarle.
+
+## Simulación y avisos del chofer
+- **Simulación**: con `DATOS_DE_PRUEBA=true` arranca activada. El auto recorre solo la ruta según el estado y no se usa la ubicación real. Se apaga en Pedidos, en el backoffice.
+- **Avisos** (`android/nativo`): mientras el chofer está conectado, la app consulta al servidor cada 7 segundos aunque use otra app, y muestra el viaje nuevo encima. Si el teléfono pasa mucho tiempo quieto con la pantalla apagada, Android puede demorar el aviso; la solución completa son las notificaciones push.
+
 ## Límites conocidos
 - El bot solo entiende las palabras cargadas; si no reconoce el mensaje, ofrece opciones o registrar un caso.
 - Si no se encuentra una dirección, la persona elige el barrio y el precio se calcula entre los centros aproximados de los 48 barrios.
-- La ubicación del chofer se actualiza con la app abierta y en pantalla.
-- El aviso sonoro de pedidos nuevos funciona con la app abierta. Con la app cerrada hacen falta notificaciones push (Firebase).
+- En la web, el aviso sonoro de pedidos nuevos funciona con la página abierta. Con la app cerrada del todo hacen falta notificaciones push (Firebase).
+- La identidad se revisa a mano: no se consulta al Renaper ni a otros registros.
 - El celular no se verifica por SMS y no hay recuperación de clave para clientes.
 - No hay cobro dentro de la app.

@@ -91,3 +91,21 @@ do $$ begin
     insert into settings values('ideas_migradas','true');
   end if;
 end $$;
+-- Si el teléfono del chofer detecta que se está moviendo (nulo: no se sabe).
+alter table users add column if not exists moving boolean;
+-- Validación de choferes. Cada documento se revisa por separado; las imágenes solo se entregan al backoffice.
+alter table users add column if not exists suspended text, add column if not exists reviewed_at timestamptz;
+create table if not exists documents(
+  id bigint generated always as identity primary key, user_id bigint not null references users on delete cascade,
+  kind text not null, data bytea, expires date, category text,
+  status text not null default 'Pendiente' check(status in('Pendiente','Aprobado','Rechazado')), note text, at timestamptz not null default now());
+create index if not exists documents_user on documents(user_id,kind);
+-- Un chofer puede trabajar si tiene los 8 documentos aprobados y vigentes, y la licencia alcanza para su vehículo.
+create or replace view enabled_drivers as select u.id user_id from users u where u.role='chofer' and u.active and u.suspended is null and (
+  select count(distinct d.kind) from documents d where d.user_id=u.id and d.status='Aprobado'
+    and d.kind in('dni','selfie','licencia_frente','licencia_dorso','cedula','vtv','seguro','antecedentes')
+    and (d.expires is null or d.expires>=(now() at time zone 'America/Argentina/Buenos_Aires')::date)
+    and (d.kind<>'licencia_frente' or u.vehicle=0 or d.category in('C1','C2','C3','E1')))=8;
+-- Personas que no quieren volver a cruzarse, código de retiro y descuentos.
+create table if not exists blocks(user_id bigint references users on delete cascade, blocked_id bigint references users on delete cascade, primary key(user_id,blocked_id));
+alter table trips add column if not exists code text, add column if not exists discount integer not null default 0, add column if not exists refunded_at timestamptz;

@@ -1,11 +1,14 @@
 import http from 'node:http';
 import {readFile} from 'node:fs/promises';
-import {randomBytes,scrypt as _scrypt,timingSafeEqual,createHash} from 'node:crypto';
+import {randomBytes,randomInt,scrypt as _scrypt,timingSafeEqual,createHash} from 'node:crypto';
 import {promisify} from 'node:util';
 import path from 'node:path';
 import pg from 'pg';
 import {ZONAS,TARIFAS,cotizar} from './precio.js';
 import {crearGeo,recta} from './geo.js';
+import {simular,salida,retiro} from './simular.js';
+import {DOCS,REQUERIDOS,CON_FECHA,CLASES,DIAS_CONTROL,DIAS_AVISO,EJEMPLO} from './validar.js';
+import {INCENTIVOS,insignias} from './premios.js';
 import {FAQS,MENU,CASOS,decidir} from './bot.js';
 
 pg.types.setTypeParser(20,Number);      // bigint
@@ -38,6 +41,9 @@ const pass=v=>typeof v==='string'&&v.length>=8&&v.length<=100?v:no(400,'La clave
 const hoy=()=>new Date().toLocaleDateString('en-CA',{timeZone:'America/Argentina/Buenos_Aires'});
 const fecha=(v,name)=>{if(!/^\d{4}-\d\d-\d\d$/.test(v??'')||Number.isNaN(Date.parse(v))||new Date(v).toISOString().slice(0,10)!==v)no(400,`${name}: fecha no válida.`);return v};
 
+/** Foto JPEG en base64, de hasta 800 KB. */
+const imagen=v=>{const d=Buffer.from(String(v??''),'base64');if(d.length<100||d.length>800e3||d[0]!==0xff||d[1]!==0xd8||d[2]!==0xff)no(400,'No pudimos usar esa foto. Probá con otra.');return d};
+const conDescuento=(q,d)=>({...q,lines:d?[...q.lines,['Descuento por tu segundo flete',-d]]:q.lines,total:q.total-d});
 function leerPedido(b){
   // El barrio sale de la dirección; solo llega elegido a mano si no se la pudo ubicar.
   const barrio=(v,n)=>v?pick(v,Object.keys(ZONAS),n):null;
@@ -58,7 +64,19 @@ export async function createApp(db,{trustProxy=0,geo=crearGeo()}={}){
   const evento=(c,trip,status,user,note=null)=>c.query('insert into events(trip_id,status,user_id,note) values($1,$2,$3,$4)',[trip,status,user,note]);
   const pub=u=>({id:u.id,role:u.role,name:u.name,phone:u.phone,available:u.available,vehicle:u.vehicle,plate:u.plate});
   const REP=u=>`(select json_build_object('trips',r.trips,'stars',r.stars,'votes',r.votes) from reputation r where r.user_id=${u})`,FOTO=u=>`(select key from photos where user_id=${u})`;
-  const yo=async u=>({...pub(u),...await one(`select ${REP('$1')} rep,${FOTO('$1')} photo`,[u.id])});
+  const yo=async u=>{const x=await one(`select ${REP('$1')} rep,${FOTO('$1')} photo`,[u.id]);return{...pub(u),...x,suspended:u.suspended,...insignias(u.role,x.rep??{})}};
+  const incentivos=async()=>({...INCENTIVOS,...(await one(`select value from settings where key='incentivos'`))?.value});
+  const habilitado=async(id,c=db)=>!!await one('select 1 from enabled_drivers where user_id=$1',[id],c);
+  /** Estado de cada documento de un chofer: aprobado, en revisión, por vencer, vencido, rechazado o falta. */
+  function legajo(L){const aviso=new Date(Date.now()+DIAS_AVISO*864e5).toLocaleDateString('en-CA',{timeZone:'America/Argentina/Buenos_Aires'});
+    return REQUERIDOS.map(kind=>{const X=L.filter(d=>d.kind===kind),ok=X.find(d=>d.status==='Aprobado'),p=X.find(d=>d.status==='Pendiente'),r=X[0]?.status==='Rechazado'?X[0]:null;
+      const vencido=ok?.expires&&ok.expires<hoy(),pronto=ok?.expires&&!vencido&&ok.expires<=aviso;
+      return{kind,name:DOCS[kind],state:p?'En revisión':r?'Rechazado':vencido?'Vencido':pronto?'Por vencer':ok?'Aprobado':'Falta',expires:ok?.expires??null,note:r?.note??null,fecha:CON_FECHA.includes(kind)}})}
+  const MES=`created_at>=date_trunc('month',now() at time zone 'America/Argentina/Buenos_Aires') at time zone 'America/Argentina/Buenos_Aires'`;
+  /** Descuento del segundo flete: una sola vez por cliente y hasta agotar el tope del mes. */
+  async function descuento(u,total,c=db){const i=await incentivos();if(!i.activo||!i.porcentaje)return 0;
+    const x=await one(`select count(*) filter(where client_id=$1 and status=5) hechos,count(*) filter(where client_id=$1 and discount>0) usados,coalesce(sum(discount) filter(where ${MES}),0) mes from trips where cancelled_by is null`,[u.id],c);
+    const d=Math.round(total*i.porcentaje/100);return+x.hechos===1&&+x.usados===0&&+x.mes+d<=i.tope?d:0}
 
   // Freno simple a los intentos de clave; alcanza para un solo servidor.
   const tries=new Map();
@@ -69,13 +87,18 @@ export async function createApp(db,{trustProxy=0,geo=crearGeo()}={}){
     await db.query(`delete from sessions where expires_at<now()`);
     await db.query(`insert into sessions values($1,$2,now()+interval '30 days')`,[sha(token),u.id]);return{token,user:pub(u)}}
 
-  const DETALLE=`select t.id,t.client_id,t.driver_id,t.status,t.cancelled_by,t.cancel_reason,t.from_zone,t.from_addr,t.to_zone,t.to_addr,t.items,t.vehicle,t.helper,t.floors,t.pay,t.day,t.slot,t.km,t.lines,t.total,t.fee_pct,t.stars,t.client_stars,t.created_at,
+  const SIN_BLOQUEO=(a,b)=>`not exists(select 1 from blocks b where (b.user_id=${a} and b.blocked_id=${b}) or (b.user_id=${b} and b.blocked_id=${a}))`;
+  const enPrueba=async()=>!!await one(`select 1 from settings where key='prueba'`);
+  const simulando=async()=>(await one(`select value from settings where key='simular'`))?.value===true;
+  const DETALLE=`select t.id,t.client_id,t.driver_id,t.status,t.cancelled_by,t.cancel_reason,t.from_zone,t.from_addr,t.to_zone,t.to_addr,t.items,t.vehicle,t.helper,t.floors,t.pay,t.day,t.slot,t.km,t.lines,t.total,t.discount,t.refunded_at,t.fee_pct,t.stars,t.client_stars,t.created_at,
     t.from_lat,t.from_lon,t.to_lat,t.to_lon,case when t.status<5 and t.cancelled_by is null then t.route end route,case when t.status in(1,2) and t.cancelled_by is null then t.approach end approach,
-    case when t.status between 2 and 4 and t.cancelled_by is null and d.lat is not null then json_build_object('lat',d.lat,'lon',d.lon,'at',d.loc_at) end driver_loc,
+    case when t.status between 2 and 4 and t.cancelled_by is null and d.lat is not null then json_build_object('lat',d.lat,'lon',d.lon,'at',d.loc_at,'moving',d.moving) end driver_loc,
     ${REP('t.client_id')} client_rep,${REP('t.driver_id')} driver_rep,${FOTO('t.driver_id')} driver_photo,c.name client_name,c.phone client_phone,d.name driver_name,d.phone driver_phone,d.plate driver_plate,d.vehicle driver_vehicle,
     (select coalesce(json_agg(json_build_object('status',e.status,'note',e.note,'at',e.at) order by e.id),'[]') from events e where e.trip_id=t.id) events,
     (select coalesce(json_agg(json_build_object('id',m.id,'name',u.name,'role',u.role,'body',m.body,'at',m.at) order by m.id),'[]') from messages m join users u on u.id=m.user_id where m.trip_id=t.id) messages
     from trips t join users c on c.id=t.client_id left join users d on d.id=t.driver_id`;
+  /** "codigo" es la expresión que dice quién ve el código de retiro; al chofer nunca se le manda. */
+  const viajes=async(q,a,codigo='null')=>{const L=(await all(DETALLE.replace('select t.id,',`select ${codigo} code,t.id,`)+q,a)).map(t=>({...t,driver_insignias:t.driver_rep?insignias('chofer',t.driver_rep).insignias:[]}));return await simulando()?L.map(t=>simular(t)):L};
   const CHAT=`(select coalesce(json_agg(x order by x.id),'[]') from (select m.id,m.body,m.at,m.options,coalesce(a.name,'Asistente') "name",coalesce(a.role,'bot') "role" from support_messages m left join users a on a.id=m.author_id where m.user_id=u.id order by m.id desc limit 200) x)`;
   const IDEAS=`select i.*,k.id ticket,k.status ticket_status,u.name,u.role from ideas i join users u on u.id=i.user_id left join tickets k on k.idea_id=i.id`;
   const FAQ=`select id,question,keywords,answer from faqs where active and audience in('Todos',$1) order by id`,publico=u=>u.role==='chofer'?'Chofer':'Cliente';
@@ -135,15 +158,21 @@ export async function createApp(db,{trustProxy=0,geo=crearGeo()}={}){
     if(!t||(u.role==='cliente'&&t.client_id!==u.id)||(u.role==='chofer'&&t.driver_id!==u.id))no(404,'No encontramos ese pedido.');
     return t}
   async function estado(u){
-    if(u.role==='cliente')return{user:await yo(u),...await ayuda(u),trips:await all(DETALLE+' where t.client_id=$1 order by t.id desc limit 30',[u.id])};
+    if(u.role==='cliente')return{user:await yo(u),...await ayuda(u),trips:await viajes(' where t.client_id=$1 order by t.id desc limit 30',[u.id],'case when t.status between 1 and 2 and t.cancelled_by is null then t.code end')};
     if(u.role==='chofer'){
       // Antes de aceptar se muestran los barrios, no las direcciones ni los datos del cliente.
-      const offers=u.available?await all(`select id,from_zone,to_zone,items,vehicle,helper,floors,pay,day,slot,km,total,fee_pct,${REP('t.client_id')} client_rep from trips t
-        where status=0 and cancelled_by is null and vehicle<=$2 and not exists(select 1 from rejections r where r.trip_id=t.id and r.driver_id=$1) order by day nulls first,id`,[u.id,u.vehicle]):[];
-      return{user:await yo(u),...await ayuda(u),offers:offers.map(o=>({...o,from_c:ZONAS[o.from_zone],to_c:ZONAS[o.to_zone]})),trips:await all(DETALLE+' where t.driver_id=$1 order by t.id desc limit 50',[u.id]),
+      const ok=await habilitado(u.id),L=await all('select kind,expires,status,note from documents where user_id=$1 order by id desc',[u.id]);
+      const offers=u.available&&ok?await all(`select id,from_zone,to_zone,items,vehicle,helper,floors,pay,day,slot,km,total,fee_pct,${REP('t.client_id')} client_rep from trips t
+        where status=0 and cancelled_by is null and vehicle<=$2 and not exists(select 1 from rejections r where r.trip_id=t.id and r.driver_id=$1) and ${SIN_BLOQUEO('t.client_id','$1')} order by day nulls first,id`,[u.id,u.vehicle]):[];
+      return{user:{...await yo(u),available:u.available&&ok,enabled:ok},documentos:legajo(L),clases:CLASES[u.vehicle],
+        reintegro:+(await one(`select coalesce(sum(discount),0) n from trips where driver_id=$1 and status=5 and cancelled_by is null and refunded_at is null`,[u.id])).n,...await ayuda(u),offers:offers.map(o=>({...o,from_c:ZONAS[o.from_zone],to_c:ZONAS[o.to_zone]})),trips:await viajes(' where t.driver_id=$1 order by t.id desc limit 50',[u.id]),
         totals:await one(`select count(*) n,coalesce(sum(total*(1-fee_pct/100)),0) net from trips where driver_id=$1 and status=5 and cancelled_by is null`,[u.id])}}
-    return{user:pub(u),trips:await all(DETALLE+` where (t.status<5 and t.cancelled_by is null) or t.id in(select id from trips order by id desc limit 200) order by t.id desc`),
-      drivers:await all(`select id,name,phone,vehicle,plate,insured_until,active,available,${REP('users.id')} rep,${FOTO('users.id')} photo from users where role='chofer' order by name`),rates:await tarifas(),
+    const docs=(await all('select id,user_id,kind,expires,category,status,note,at from documents order by id desc')).map(x=>({...x,name:DOCS[x.kind]}));
+    return{user:pub(u),prueba:await enPrueba(),incentivos:{...await incentivos(),mes:+(await one(`select coalesce(sum(discount),0) n from trips where cancelled_by is null and ${MES}`)).n,
+        deudas:await all(`select d.id,d.name,d.phone,count(*)::int n,sum(t.discount)::int total from trips t join users d on d.id=t.driver_id where t.status=5 and t.cancelled_by is null and t.discount>0 and t.refunded_at is null group by d.id order by total desc`)},simular:await simulando(),trips:await viajes(` where (t.status<5 and t.cancelled_by is null) or t.id in(select id from trips order by id desc limit 200) order by t.id desc`,undefined,'t.code'),
+      drivers:(await all(`select id,name,phone,vehicle,plate,insured_until,active,available,suspended,exists(select 1 from enabled_drivers e where e.user_id=users.id) enabled,${REP('users.id')} rep,${FOTO('users.id')} photo from users where role='chofer' order by name`)).map(d=>{const L=docs.filter(x=>x.user_id===d.id);
+        return{...d,available:d.available&&d.enabled,...insignias('chofer',d.rep??{}),documentos:legajo(L),revisar:L.filter(x=>x.status==='Pendiente').reverse(),aprobados:L.filter(x=>x.status==='Aprobado'&&x.kind!=='control').reverse()}}),
+      suspendidos:await all(`select id,name,phone,suspended from users where role='cliente' and suspended is not null order by name`),rates:await tarifas(),
       ideas:await all(IDEAS+` order by i.status='Pendiente' desc,i.id desc limit 400`),
       support:await all(`select u.id,u.name,u.phone,u.role,${CHAT} messages,(select coalesce(json_agg(k order by k.id desc),'[]') from cases k where k.user_id=u.id) cases,(select count(*) from cases k where k.user_id=u.id and resolved_at is null) abiertos
         from users u join (select user_id,max(id) last from support_messages group by 1 order by 2 desc limit 200) l on l.user_id=u.id order by exists(select 1 from cases k where k.user_id=u.id and resolved_at is null) desc,l.last desc`),
@@ -151,12 +180,17 @@ export async function createApp(db,{trustProxy=0,geo=crearGeo()}={}){
       tickets:await all(`select k.*,u.name from_name,u.role from_role,i.body idea from tickets k left join ideas i on i.id=k.idea_id left join users u on u.id=i.user_id order by k.id desc limit 500`),
       totals:await one(`select count(*) n,coalesce(sum(total),0) billed from trips where status=5 and cancelled_by is null`)}}
 
-  const datosChofer=b=>({name:text(b.name,'Nombre',80),phone:phone(b.phone),vehicle:int(b.vehicle,'Vehículo',0,1),plate:text(b.plate,'Patente',12).toUpperCase(),insured_until:b.insured_until?fecha(b.insured_until,'Seguro'):null});
+  const datosChofer=b=>({name:text(b.name,'Nombre',80),phone:phone(b.phone),vehicle:int(b.vehicle,'Vehículo',0,1),plate:text(b.plate,'Patente',12).toUpperCase()});
+  /** Busca por calles el camino del auto simulado hasta el retiro. Mientras tanto va en línea recta. */
+  function caminoSimulado(t){const[a,b]=[salida(t),retiro(t)].map(([lat,lon])=>({lat,lon}));
+    geo.ruta(a,b).then(r=>r&&db.query('update trips set approach=$2 where id=$1 and status=2',[t.id,JSON.stringify(r)])).catch(e=>console.error('Mapa:',e.message))}
   const repetido=e=>{if(e.code==='23505'&&e.constraint==='users_role_phone_key')no(409,'Ya hay una cuenta con ese celular.');throw e};
   /** Reglas para entregar un flete a un chofer. */
   async function dar(c,t,driver,by){
     const d=await one(`select * from users where id=$1 and role='chofer' and active`,[driver],c);
     if(!d)no(404,'No encontramos a ese chofer.');
+    if(!await habilitado(d.id,c))no(409,by===d.id?'Tu cuenta todavía no está habilitada. Mirá tus documentos.':'Ese chofer no está habilitado. Revisá sus documentos.');
+    if(!await one(`select 1 where ${SIN_BLOQUEO('$1::bigint','$2::bigint')}`,[t.client_id,d.id],c))no(409,'El cliente y el chofer están bloqueados entre sí.');
     if(d.vehicle<t.vehicle)no(409,'El vehículo de ese chofer es chico para este pedido.');
     await c.query('update trips set driver_id=$2,status=1 where id=$1',[t.id,d.id]);
     await evento(c,t.id,1,by,'Chofer: '+d.name)}
@@ -189,20 +223,24 @@ export async function createApp(db,{trustProxy=0,geo=crearGeo()}={}){
     await db.query('update users set pass=$2 where id=$1',[u.id,await hashPass(pass(b.password))]);
     await db.query('delete from sessions where user_id=$1 and token_hash<>$2',[u.id,sha(token)]);return{}}],
   ['POST','/api/direcciones','cliente',async({b,u})=>{limit('dir'+u.id,400);return{sugerencias:await geo.sugerir(text(b.q,'Dirección',120)).catch(e=>{console.error('Direcciones:',e.message);return[]})}}],
-  ['POST','/api/cotizar','cliente',async({b,u})=>{const p=leerPedido(b),g=await trazar(b,p,u);return{...(p.from_zone&&p.to_zone?cotizar(p,await tarifas(),g.km):{total:null}),from:g.from,to:g.to,route:g.ruta?.linea??null,min:g.ruta?.min??null}}],
+  ['POST','/api/cotizar','cliente',async({b,u})=>{const p=leerPedido(b),g=await trazar(b,p,u);const lugares={from:g.from,to:g.to};if(!p.from_zone||!p.to_zone)return{total:null,...lugares};
+    const q=cotizar(p,await tarifas(),g.km);return{...conDescuento(q,await descuento(u,q.total)),...lugares,route:g.ruta?.linea??null,min:g.ruta?.min??null}}],
   ['POST','/api/pedidos','cliente',async({u,b})=>{
     const p=leerPedido(b),piso=v=>v?', '+text(v,'Piso o depto',40):'',fa=text(b.from_addr,'Desde',120)+piso(b.from_unit),ta=text(b.to_addr,'Hasta',120)+piso(b.to_unit),it=text(b.items,'Qué llevamos',300),pay=pick(b.pay,PAGOS,'Pago');
     const day=b.day?fecha(b.day,'Día'):null,slot=day?pick(b.slot,FRANJAS,'Horario'):null;
     if(day&&day<hoy())no(400,'El día ya pasó.');
+    if(u.suspended)no(403,'Tu cuenta está suspendida. Escribinos desde Ayuda.');
+    if(b.permitido!==true)no(400,'Confirmá que no llevás cargas prohibidas.');
     const r=await tarifas(),g=await trazar(b,p,u);if(!p.from_zone||!p.to_zone)no(400,'No ubicamos una de las direcciones. Elegila de la lista o indicá el barrio.');
     const q=cotizar(p,r,g.km);
     // Si cambiaron las tarifas mientras completaba el pedido, tiene que ver el precio nuevo antes de confirmar.
-    if(b.total!==q.total)no(409,'El precio se actualizó. Revisalo y confirmá de nuevo.');
     return tx(async c=>{
-      await c.query('select 1 from users where id=$1 for update',[u.id]);
+      // Un pedido a la vez: el tope mensual de descuentos se controla con los de todos.
+      await c.query('select 1 from users where id=$1 for update',[u.id]);await c.query(`select pg_advisory_xact_lock(hashtext('descuentos'))`);
+      const des=await descuento(u,q.total,c);if(b.total!==q.total-des)no(409,'El precio se actualizó. Revisalo y confirmá de nuevo.');
       if((await one('select count(*) n from trips where client_id=$1 and status<5 and cancelled_by is null',[u.id],c)).n>=5)no(409,'Ya tenés 5 pedidos en curso.');
-      const t=await one(`insert into trips(client_id,from_zone,from_addr,to_zone,to_addr,items,vehicle,helper,floors,pay,day,slot,km,lines,total,fee_pct,from_lat,from_lon,to_lat,to_lon,route)
-        values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) returning id`,[u.id,p.from_zone,fa,p.to_zone,ta,it,p.vehicle,p.helper,p.floors,pay,day,slot,q.km,JSON.stringify(q.lines),q.total,r.comision,g.from?.lat,g.from?.lon,g.to?.lat,g.to?.lon,g.ruta?JSON.stringify(g.ruta.linea):null],c);
+      const t=await one(`insert into trips(client_id,from_zone,from_addr,to_zone,to_addr,items,vehicle,helper,floors,pay,day,slot,km,lines,total,fee_pct,from_lat,from_lon,to_lat,to_lon,route,discount,code)
+        values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23) returning id`,[u.id,p.from_zone,fa,p.to_zone,ta,it,p.vehicle,p.helper,p.floors,pay,day,slot,q.km,JSON.stringify(q.lines),q.total,r.comision,g.from?.lat,g.from?.lon,g.to?.lat,g.to?.lon,g.ruta?JSON.stringify(g.ruta.linea):null,des,String(randomInt(1e4)).padStart(4,'0')],c);
       await evento(c,t.id,0,u.id);return t})}],
   ['POST','/api/pedidos/:id/aceptar','chofer',({u,id})=>tx(async c=>{
     const t=await one('select * from trips where id=$1 for update',[int(id,'Pedido',1,2**31)],c);
@@ -213,17 +251,30 @@ export async function createApp(db,{trustProxy=0,geo=crearGeo()}={}){
   // "from" evita que un doble toque adelante dos pasos.
   ['POST','/api/pedidos/:id/avanzar','chofer',({u,id,b})=>tx(async c=>{
     const t=await mio(id,u,c,'for update');if(!vivo(t)||t.status!==b.from)no(409,'El pedido cambió. Revisá el estado.');
+    // El cliente le dicta el código al chofer cuando llega: confirma que es el flete correcto.
+    if(t.status===2&&t.code){limit('cod'+t.id,8);if(String(b.code??'').trim()!==t.code)no(400,'El código no coincide. Pedíselo al cliente: lo ve en su pedido.')}
     await c.query('update trips set status=status+1 where id=$1',[t.id]).catch(e=>{if(e.constraint==='one_running')no(409,'Terminá primero el flete que tenés en marcha.');throw e});
-    await evento(c,t.id,t.status+1,u.id);if(t.status===4)await c.query('update users set lat=null,lon=null,loc_at=null where id=$1',[u.id]);return{}})],
+    await evento(c,t.id,t.status+1,u.id);if(t.status===4)await c.query('update users set lat=null,lon=null,loc_at=null,moving=null where id=$1',[u.id]);
+    if(t.status===1&&await simulando())caminoSimulado(t);return{}})],
   ['POST','/api/pedidos/:id/cancelar',['cliente','admin'],({u,id,b})=>tx(async c=>{
     const t=await mio(id,u,c,'for update');if(!vivo(t))no(409,'Ese pedido ya terminó.');
     if(u.role==='cliente'&&t.status>1)no(409,'El chofer ya está en camino. Escribile a soporte por el chat.');
     const why=b.reason?text(b.reason,'Motivo',200):null;
     await c.query('update trips set cancelled_by=$2,cancel_reason=$3 where id=$1',[t.id,u.role,why]);
     await evento(c,t.id,null,u.id,'Cancelado por '+(u.role==='admin'?'soporte':'el cliente')+(why?': '+why:''));return{}})],
+  ['POST','/api/pedidos/:id/emergencia',['cliente','chofer'],async({u,id})=>{const t=await mio(id,u);limit('eme'+u.id,10);
+    if(!await one('select 1 from cases where user_id=$1 and trip_id=$2 and kind=$3 and resolved_at is null',[u.id,t.id,CASOS.urgente])){
+      await db.query('insert into cases(user_id,trip_id,kind,detail) values($1,$2,$3,$4)',[u.id,t.id,CASOS.urgente,'Tocó el botón de emergencia durante el flete.']);
+      await db.query(`insert into support_messages(user_id,body) values($1,'Avisaste una emergencia. Si hay alguien en peligro, llamá al 911. Soporte ya lo ve en su pantalla.')`,[u.id])}return{}}],
+  ['POST','/api/pedidos/:id/bloquear',['cliente','chofer'],async({u,id})=>{const t=await mio(id,u),otro=u.role==='cliente'?t.driver_id:t.client_id;if(!otro)no(409,'Ese pedido no tiene chofer.');
+    if(vivo(t))no(409,'Vas a poder bloquear cuando termine el flete.');await db.query('insert into blocks values($1,$2) on conflict do nothing',[u.id,otro]);return{}}],
   ['POST','/api/pedidos/:id/calificar',['cliente','chofer'],async({u,id,b})=>{const t=await mio(id,u),col=u.role==='cliente'?'stars':'client_stars';
     if(t.status!==5||t.cancelled_by||t[col])no(409,'No se puede calificar este pedido.');
-    await db.query(`update trips set ${col}=$2 where id=$1 and ${col} is null`,[t.id,int(b.stars,'Calificación',1,5)]);return{}}],
+    await db.query(`update trips set ${col}=$2 where id=$1 and ${col} is null`,[t.id,int(b.stars,'Calificación',1,5)]);
+    // Con promedio menor a 4 (desde 3 calificaciones) el chofer queda suspendido hasta que soporte lo revise; después se cuenta de nuevo.
+    if(u.role==='cliente')await db.query(`update users u set suspended='Promedio menor a 4 estrellas.',available=false where id=$1 and suspended is null
+      and(select count(*)>=3 and avg(stars)<4 from trips where driver_id=u.id and stars is not null and created_at>coalesce(u.reviewed_at,'-infinity'))`,[t.driver_id]);
+    return{}}],
   ['POST','/api/pedidos/:id/mensajes','*',async({u,id,b})=>{const t=await mio(id,u);
     if(!vivo(t)&&u.role!=='admin')no(409,'El chat de este pedido está cerrado.');
     await db.query('insert into messages(trip_id,user_id,body) values($1,$2,$3)',[t.id,u.id,text(b.body,'Mensaje',500)]);return{}}],
@@ -271,18 +322,54 @@ export async function createApp(db,{trustProxy=0,geo=crearGeo()}={}){
   // La ubicación se guarda solo si el chofer tiene un flete en curso.
   ['POST','/api/ubicacion','chofer',async({u,b})=>{const lat=Number(b.lat),lon=Number(b.lon);if(!(Math.abs(lat)<=90&&Math.abs(lon)<=180))no(400,'Ubicación no válida.');
     const t=await one(`select id,status,from_lat,from_lon,approach from trips where driver_id=$1 and status between 1 and 4 and cancelled_by is null order by status desc,day nulls first,id limit 1`,[u.id]);
-    if(!t)return{};
-    await db.query('update users set lat=$2,lon=$3,loc_at=now() where id=$1',[u.id,lat,lon]);
+    if(!t||await simulando())return{};
+    await db.query('update users set lat=$2,lon=$3,loc_at=now(),moving=$4 where id=$1',[u.id,lat,lon,typeof b.moving==='boolean'?b.moving:null]);
     // Camino hasta el retiro: se recalcula solo si se alejó 400 m del que ya tiene.
     if(t.status<3&&t.from_lat&&!enCamino.has(u.id)&&!(t.approach?.linea.some(([y,x])=>recta({lat:y,lon:x},{lat,lon})<.4))){enCamino.add(u.id);
       geo.ruta({lat,lon},{lat:t.from_lat,lon:t.from_lon}).then(r=>r&&db.query('update trips set approach=$2 where id=$1 and driver_id=$3',[t.id,JSON.stringify(r),u.id])).catch(e=>console.error('Mapa:',e.message)).finally(()=>setTimeout(()=>enCamino.delete(u.id),20e3).unref())}
     return{}}],
-  ['POST','/api/disponible','chofer',async({u,b})=>{await db.query('update users set available=$2 where id=$1',[u.id,b.available===true]);return{}}],
+  // Lo consulta la app del chofer cuando está en segundo plano: solo lo necesario para avisar.
+  ['GET','/api/aviso','chofer',async({u})=>{const on=u.available&&await habilitado(u.id);return{available:on,
+    offers:on?await all(`select id,from_zone,to_zone,day,slot,total*(1-fee_pct/100) neto from trips t where status=0 and cancelled_by is null and vehicle<=$2
+      and not exists(select 1 from rejections r where r.trip_id=t.id and r.driver_id=$1) and ${SIN_BLOQUEO('t.client_id','$1')} order by id`,[u.id,u.vehicle]):[],
+    trip:await one('select id,status from trips where driver_id=$1 and status between 1 and 4 and cancelled_by is null order by status desc,id limit 1',[u.id])??null,
+    asignados:(await all(`select t.id,from_zone,to_zone from trips t where driver_id=$1 and status=1 and cancelled_by is null order by id`,[u.id])),simular:await simulando()}}],
+  ['POST','/api/simular','admin',async({b})=>{await db.query(`insert into settings values('simular',$1) on conflict(key) do update set value=excluded.value`,[JSON.stringify(b.on===true)]);return{}}],
+  // Cada tanto pide una selfie antes de conectarse, para que nadie preste su cuenta. Soporte la compara después.
+  ['POST','/api/disponible','chofer',async({u,b})=>{const on=b.available===true;
+    if(on){if(u.suspended)no(403,'Tu cuenta está suspendida: '+u.suspended);if(!await habilitado(u.id))no(403,'Tu cuenta todavía no está habilitada. Mirá tus documentos en Mi perfil.');
+      if(!await one(`select 1 from documents where user_id=$1 and kind in('control','selfie') and status<>'Rechazado' and at>now()-$2*interval '1 day'`,[u.id,DIAS_CONTROL])){
+        if(!b.selfie)return{selfie:true};limit('doc'+u.id,60);const d=imagen(b.selfie);
+        await db.query(`delete from documents where user_id=$1 and kind='control'`,[u.id]);await db.query(`insert into documents(user_id,kind,data) values($1,'control',$2)`,[u.id,d])}}
+    await db.query('update users set available=$2 where id=$1',[u.id,on]);return{}}],
+  ['POST','/api/documentos','chofer',async({u,b})=>{limit('doc'+u.id,60);const k=pick(b.kind,REQUERIDOS,'Documento'),d=imagen(b.data);let vence=null,cat=null;
+    if(CON_FECHA.includes(k)){vence=fecha(b.expires,'Vencimiento');if(vence<hoy())no(400,'Ese documento está vencido.')}
+    if(k==='licencia_frente')cat=CLASES[u.vehicle].includes(b.category)?b.category:no(400,`Para tu vehículo la licencia tiene que ser clase ${CLASES[u.vehicle].join(', ')}.`);
+    return tx(async c=>{await c.query('select 1 from users where id=$1 for update',[u.id]);await c.query(`delete from documents where user_id=$1 and kind=$2 and status<>'Aprobado'`,[u.id,k]);
+      await c.query('insert into documents(user_id,kind,data,expires,category) values($1,$2,$3,$4,$5)',[u.id,k,d,vence,cat]);return{}})}],
+  ['GET','/api/documentos/:id','admin',async({id})=>{const d=await one('select data from documents where id=$1',[int(id,'Documento',1,2**31)]);if(!d?.data)no(404,'No encontramos esa imagen.');return{data:d.data.toString('base64')}}],
+  // ✓ reemplaza al anterior; ✗ borra la imagen y deja el motivo para que el chofer la vuelva a subir.
+  ['POST','/api/documentos/:id','admin',async({id,b})=>tx(async c=>{const d=await one('select * from documents where id=$1 for update',[int(id,'Documento',1,2**31)],c);if(!d)no(404,'No encontramos ese documento.');
+    if(b.ok===true){if(d.status!=='Pendiente')no(409,'Ese documento ya fue revisado.');
+      await c.query('delete from documents where user_id=$1 and kind=$2 and id<>$3',[d.user_id,d.kind,d.id]);await c.query(`update documents set status='Aprobado' where id=$1`,[d.id]);
+      if(d.kind==='seguro')await c.query('update users set insured_until=$2 where id=$1',[d.user_id,d.expires])}
+    else{const why=text(b.note,'Motivo',200);await c.query(`update documents set status='Rechazado',note=$2,data=null where id=$1`,[d.id,why]);
+      if(d.kind==='control')await c.query('update users set suspended=$2,available=false where id=$1',[d.user_id,'La selfie de control no coincide. '+why])}
+    return{}})],
+  // Solo existe en el entorno de prueba: completa y aprueba documentos de ejemplo.
+  ['POST','/api/choferes/:id/ejemplo','admin',async({id})=>{if(!await enPrueba())no(404,'No existe.');await docsDeEjemplo(db,int(id,'Chofer',1,2**31));return{}}],
+  ['POST','/api/cuentas/:id/suspender','admin',async({id,b})=>{const why=b.motivo?text(b.motivo,'Motivo',200):null;
+    return await one(`update users set suspended=$2,available=available and $2::text is null,reviewed_at=now() where id=$1 and role<>'admin' returning id`,[int(id,'Cuenta',1,2**31),why])??no(404,'No encontramos esa cuenta.')}],
+  ['POST','/api/incentivos','admin',async({b})=>{const v={activo:b.activo===true,porcentaje:int(b.porcentaje,'Porcentaje',0,100),tope:int(b.tope,'Tope del mes',0,1e8)};
+    await db.query(`insert into settings values('incentivos',$1) on conflict(key) do update set value=excluded.value`,[v]);return{}}],
+  // "total" es lo que el backoffice mostró: si entró otro flete mientras tanto, no lo da por pagado.
+  ['POST','/api/choferes/:id/reintegrar','admin',({id,b})=>tx(async c=>{const L=await all('select id,discount from trips where driver_id=$1 and status=5 and cancelled_by is null and discount>0 and refunded_at is null for update',[int(id,'Chofer',1,2**31)],c);
+    if(!L.length||L.reduce((s,t)=>s+t.discount,0)!==b.total)no(409,'El monto cambió. Revisalo de nuevo.');await c.query('update trips set refunded_at=now() where id=any($1::bigint[])',[L.map(t=>t.id)]);return{}})],
   ['POST','/api/choferes','admin',async({b})=>{const d=datosChofer(b),h=await hashPass(pass(b.password));
-    return one(`insert into users(role,name,phone,vehicle,plate,insured_until,pass) values('chofer',$1,$2,$3,$4,$5,$6) returning id`,[...Object.values(d),h]).catch(repetido)}],
+    return one(`insert into users(role,name,phone,vehicle,plate,pass) values('chofer',$1,$2,$3,$4,$5) returning id`,[...Object.values(d),h]).catch(repetido)}],
   ['POST','/api/choferes/:id','admin',async({id,b})=>{const d=datosChofer(b),active=b.active===true,h=b.password?await hashPass(pass(b.password)):null;id=int(id,'Chofer',1,2**31);
     return tx(async c=>{
-      const x=await one(`update users set name=$2,phone=$3,vehicle=$4,plate=$5,insured_until=$6,active=$7,available=available and $7,pass=coalesce($8,pass) where id=$1 and role='chofer' returning id`,[id,...Object.values(d),active,h],c).catch(repetido);
+      const x=await one(`update users set name=$2,phone=$3,vehicle=$4,plate=$5,active=$6,available=available and $6,pass=coalesce($7,pass) where id=$1 and role='chofer' returning id`,[id,...Object.values(d),active,h],c).catch(repetido);
       if(!x)no(404,'No encontramos a ese chofer.');
       if(!active||h)await c.query('delete from sessions where user_id=$1',[id]);return x})}],
   ['POST','/api/tarifas','admin',async({b})=>{const r={};for(const k of Object.keys(TARIFAS))r[k]=int(b[k],'Tarifa',0,k==='comision'?100:1e7);
@@ -298,7 +385,7 @@ export async function createApp(db,{trustProxy=0,geo=crearGeo()}={}){
     if(r.roles){ctx.token=(req.headers.authorization??'').replace(/^Bearer /,'');
       ctx.u=ctx.token&&await one('select u.* from sessions s join users u on u.id=s.user_id where s.token_hash=$1 and s.expires_at>now() and u.active',[sha(ctx.token)]);
       if(!ctx.u)no(401,'Tenés que ingresar de nuevo.');if(r.roles!=='*'&&!r.roles.includes(ctx.u.role))no(403,'No tenés permiso.')}
-    if(req.method==='POST')ctx.b=await body(req,url.pathname==='/api/foto'?250000:undefined);
+    if(req.method==='POST')ctx.b=await body(req,url.pathname==='/api/foto'?250000:/^\/api\/(documentos|disponible)$/.test(url.pathname)?1.2e6:undefined);
     return r.fn(ctx)}
 
   return http.createServer(async(req,res)=>{
@@ -327,11 +414,18 @@ export async function createApp(db,{trustProxy=0,geo=crearGeo()}={}){
 export async function primerAdmin(db,ph,pw){
   if((await db.query(`select 1 from users where role='admin'`)).rowCount)return false;
   await db.query(`insert into users(role,name,phone,pass) values('admin','Soporte',$1,$2)`,[phone(ph),await hashPass(pass(pw))]);return true}
+/** Documentos de ejemplo aprobados, por un año. Solo para pruebas. */
+export async function docsDeEjemplo(db,id){const v=(await db.query(`select vehicle from users where id=$1 and role='chofer'`,[id])).rows[0]?.vehicle;if(v==null)return;
+  await db.query('delete from documents where user_id=$1',[id]);
+  for(const k of REQUERIDOS)await db.query(`insert into documents(user_id,kind,data,expires,category,status,note) values($1,$2,$3,case when $4::boolean then current_date+365 end,$5,'Aprobado','Documento de ejemplo')`,[id,k,EJEMPLO,CON_FECHA.includes(k),k==='licencia_frente'?CLASES[v][0]:null]);
+  await db.query('update users set insured_until=current_date+365 where id=$1',[id])}
 /** Cuentas de ejemplo para probar en una computadora. No hace nada si ya hay usuarios. */
 export async function datosDePrueba(db){
-  if((await db.query('select 1 from users limit 1')).rowCount)return false;
+  await db.query(`insert into settings values('simular','true'),('prueba','true') on conflict do nothing`);
+  const ejemplos=async()=>{for(const u of(await db.query(`select id from users u where role='chofer' and phone in('1100000001','1100000002') and not exists(select 1 from documents d where d.user_id=u.id)`)).rows)await docsDeEjemplo(db,u.id)};
+  if((await db.query('select 1 from users limit 1')).rowCount){await ejemplos();return false}
   const h=await hashPass('prueba123');
   await db.query(`insert into users(role,name,phone,pass,vehicle,plate) values
     ('admin','Soporte','1100000000',$1,null,null),('chofer','Chofer 1','1100000001',$1,0,'AA000AA'),
     ('chofer','Chofer 2','1100000002',$1,1,'AA000BB'),('cliente','Cliente de prueba','1100000003',$1,null,null)`,[h]);
-  return true}
+  await ejemplos();return true}

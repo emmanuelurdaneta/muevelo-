@@ -8,7 +8,7 @@ class Html{constructor(s){this.s=s}toString(){return this.s}}
 const esc=v=>v instanceof Html?v.s:Array.isArray(v)?v.map(esc).join(''):v==null||v===false?'':String(v).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt()+';');
 /** Plantilla que escapa todo lo que se le inserta, salvo otro resultado de html``. */
 export const html=(p,...v)=>new Html(p.reduce((a,s,i)=>a+esc(v[i-1])+s));
-export const money=n=>'$'+Math.round(n).toLocaleString('es-AR');
+export const money=n=>(n<0?'-$':'$')+Math.abs(Math.round(n)).toLocaleString('es-AR');
 const TZ={timeZone:'America/Argentina/Buenos_Aires'};
 export const hora=d=>new Date(d).toLocaleString('es-AR',{...TZ,day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
 export const ESTADOS=['Pedido','Aceptado','En camino al retiro','Cargando','En viaje','Entregado'],VEHICULOS=['Utilitario','Camión chico'];
@@ -25,6 +25,20 @@ export const fama=r=>html`<span class="est">${r?.votes?html`<b aria-hidden="true
 export const foto=(key,nombre,cl='')=>key?html`<img class="foto ${cl}" src="${base}/foto/${key}.jpg" alt="Foto de ${nombre}">`:html`<span class="foto ${cl}" aria-hidden="true">${nombre.trim()[0].toUpperCase()}</span>`;
 export const calificar=()=>html`<div class="stars">${[1,2,3,4,5].map(k=>html`<button data-act="estrella" data-n="${k}" aria-label="${k} de 5">${k} <span aria-hidden="true">★</span></button>`)}</div>`;
 export const contacto=(n,tel,que)=>html`<div class="row"><b>${n}</b><span class="mut">${que}</span></div><div class="wrap"><a class="boton" href="tel:+549${tel}">Llamar</a><a class="boton" href="https://wa.me/549${tel}" target="_blank" rel="noopener">WhatsApp</a></div>`;
+/** Lo que paga el cliente al chofer. El descuento lo reintegra la empresa. */
+export const pagar=t=>t.total-(t.discount??0);
+export const dia=d=>d.split('-').reverse().join('/');
+export const chapas=L=>L?.length>0&&html`<div class="chapas insignias">${L.map(x=>html`<span>★ ${x}</span>`)}</div>`;
+export const progreso=u=>html`${chapas(u.insignias)}${u.falta&&html`<p class="mut">${u.falta}</p>`}`;
+let emer=null;
+/** Botón de emergencia de un flete en curso. Se abre en dos toques para evitar avisos sin querer. */
+export const emergencia=t=>vivo(t)&&t.driver_id&&(emer===t.id?html`<div class="box emer"><b>¿Hay alguien en peligro?</b><a class="boton" href="tel:911">Llamar al 911</a><button class="no" data-act="emergencia" data-id="${t.id}">Avisar a soporte ahora</button><button class="link" data-act="emer" data-id="${t.id}">Cerrar</button></div>`:html`<button class="no" data-act="emer" data-id="${t.id}">Emergencia</button>`);
+export const bloquear=(t,n)=>!vivo(t)&&n&&html`<button class="link" data-act="bloquear" data-id="${t.id}">No volver a trabajar con ${n}</button>`;
+/** Abre la cámara o la galería y devuelve la foto achicada, en base64. "cuadro" la recorta cuadrada. */
+export function sacarFoto({lado=1500,cuadro=false,frente=false}={}){return new Promise((bien,mal)=>{const i=Object.assign(document.createElement('input'),{type:'file',accept:'image/*'});if(frente)i.setAttribute('capture','user');
+  i.oncancel=()=>bien(null);i.onchange=async()=>{if(!i.files[0])return bien(null);try{const f=await createImageBitmap(i.files[0]),l=Math.min(f.width,f.height),k=cuadro?lado/l:Math.min(1,lado/Math.max(f.width,f.height)),w=cuadro?lado:Math.round(f.width*k),h=cuadro?lado:Math.round(f.height*k),c=Object.assign(document.createElement('canvas'),{width:w,height:h}),x=c.getContext('2d');
+    x.fillStyle='#fff';x.fillRect(0,0,w,h);cuadro?x.drawImage(f,(f.width-l)/2,(f.height-l)/2,l,l,0,0,w,h):x.drawImage(f,0,0,w,h);
+    let q=.82,d;do{d=c.toDataURL('image/jpeg',q).split(',')[1];q-=.15}while(d.length>1.05e6&&q>.2);bien(d)}catch{mal(Error('No pudimos leer esa foto. Probá con otra.'))}};i.click()})}
 /** "extra" agrega algo debajo de cada mensaje. */
 export const mensajes=(L,rol,vacio,extra=()=>'')=>html`<div class="chat">${L.length?L.map(m=>html`<div class="msg ${m.role===rol?'me':''}"><small>${m.role==='admin'?'Soporte':m.name}, ${hora(m.at)}</small>${m.body}</div>${extra(m)}`):html`<p class="mut">${vacio}</p>`}</div>`;
 /** Formulario de mensaje. "url" es a dónde se envía; "caso" lo usa soporte para resolver un caso con ese mensaje. */
@@ -90,14 +104,16 @@ export function app({rol,titulo,chapa,registro=false,ancho=false,pintar,acciones
   const ideas=I=>html`<form class="card" data-url="sugerencias" data-ok="Gracias, ya la recibimos."><label>¿Qué mejorarías o qué te falta?<textarea id="ideatxt" data-borrador rows="4" maxlength="1000" required></textarea></label><button class="go">Enviar sugerencia</button></form>
     ${I.length>0&&html`<h3>Mis sugerencias</h3>${I.map(i=>html`<div class="card"><div class="row"><span class="mut">${hora(i.created_at)}</span><span class="tag">${i.state}</span></div><span class="texto">${i.body}</span></div>`)}`}`;
   const saludar=()=>pest==='soporte'&&!S.support?.messages.length&&hacer(null,()=>call('soporte',{menu:true}));
-  const ayuda={pest:(c,b)=>{pest=b.dataset.k;vista();saludar()},
+  const ayuda={emer:(c,b)=>{emer=emer===+b.dataset.id?null:+b.dataset.id;c.pintar()},emergencia:(c,b)=>hacer(b,async()=>{await call(`pedidos/${b.dataset.id}/emergencia`,{});emer=null;aviso('Soporte ya recibió tu aviso.')}),
+    bloquear:(c,b)=>{if(b.dataset.si)hacer(b,async()=>{await call(`pedidos/${b.dataset.id}/bloquear`,{});aviso('Listo. No se van a volver a cruzar.')});else{b.dataset.si=1;b.textContent='Tocá otra vez para confirmar'}},
+    pest:(c,b)=>{pest=b.dataset.k;vista();saludar()},
     opcion:(c,b)=>{const o=opciones(S.support.messages)[b.dataset.i];hacer(b,()=>call('soporte',o.a===null?{body:'Ver opciones'}:o.faq?{faq:o.faq}:{accion:o.a,trip:o.trip}))}};
   async function traer(){clearTimeout(t);if(!token)return;const n=++seq;
     try{const d=await call('estado');if(n===seq){const antes=S;S=d;vista();pintar(ctx,antes)}}catch(e){if(!S&&token)aviso(e.message)}
     if(n===seq&&token)t=setTimeout(traer,document.hidden?15000:4000)}
   /** Ejecuta una acción, muestra el error si falla y actualiza la pantalla. */
   async function hacer(boton,fn){if(boton?.disabled)return;if(boton){boton.disabled=true;boton.classList.add('girando');boton.setAttribute('aria-busy',true)}let ok=true;try{await fn()}catch(e){ok=false;aviso(e.message)}finally{if(boton){boton.disabled=false;boton.classList.remove('girando');boton.removeAttribute('aria-busy')}}await traer();return ok}
-  const ctx={call,hacer,traer,get dentro(){return!!token},get S(){return S},pintar:()=>S&&pintar(ctx,S)};
+  const ctx={call,hacer,traer,get dentro(){return!!token},get acceso(){return{servidor:base,token}},get S(){return S},pintar:()=>S&&pintar(ctx,S)};
   if(registro)$('fswap').onclick=()=>{nuevo=!nuevo;modo()};
   $('salir').onclick=()=>{call('salir',{}).catch(()=>{});cerrar()};
   if($('bsug'))$('bsug').onclick=()=>{verSug=!verSug;vista();scrollTo(0,0);if(verSug)saludar()};

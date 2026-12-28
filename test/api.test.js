@@ -1,13 +1,17 @@
 import test,{before,after} from 'node:test';
 import assert from 'node:assert/strict';
 import pg from 'pg';
-import {createApp,primerAdmin,phone} from '../server/app.js';
+import {createApp,primerAdmin,phone,docsDeEjemplo} from '../server/app.js';
 import {crearGeo,sinPiso,lindo} from '../server/geo.js';
 import http from 'node:http';
+import {simular,avance} from '../server/simular.js';
 const db=new pg.Pool({connectionString:process.env.TEST_DATABASE_URL??'postgres:///fletes_test'});
 let app,base,cli,cli2,ch1,ch2,adm;const ids={};
-const call=async(token,path,body)=>{const r=await fetch(base+path,{method:body?'POST':'GET',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:body&&JSON.stringify(body)});return{code:r.status,...await r.json()}};
-const pedido={from_zone:'Caballito',to_zone:'Palermo',from_addr:'Calle 1',to_addr:'Calle 2',items:'Heladera',vehicle:0,helper:true,floors:1,pay:'Efectivo'};
+const call=async(token,path,body)=>{
+  // El código de retiro lo dicta el cliente; acá se lee de la base.
+  if(path.endsWith('/avanzar')&&body.from===2&&!('code'in body))body={...body,code:(await db.query('select code from trips where id=$1',[path.split('/')[3]])).rows[0]?.code};
+  const r=await fetch(base+path,{method:body?'POST':'GET',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:body&&JSON.stringify(body)});return{code:r.status,...await r.json()}};
+const pedido={from_zone:'Caballito',to_zone:'Palermo',from_addr:'Calle 1',to_addr:'Calle 2',items:'Heladera',vehicle:0,helper:true,floors:1,pay:'Efectivo',permitido:true};
 const pedir=async(t,x={})=>{const p={...pedido,...x};const q=await call(t,'/api/cotizar',p);return call(t,'/api/pedidos',{...p,total:q.total})};
 before(async()=>{
   await db.query('drop schema public cascade;create schema public');
@@ -16,6 +20,7 @@ before(async()=>{
   await primerAdmin(db,'1100000000','clave-admin');
   adm=(await call('','/api/ingreso',{role:'admin',phone:'1100000000',password:'clave-admin'})).token;
   for(const[k,v,ph]of[['a',0,'1100000001'],['b',1,'1100000002']])ids[k]=(await call(adm,'/api/choferes',{name:'Chofer '+k,phone:ph,vehicle:v,plate:'aa000aa',password:'clave-chofer'})).id;
+  for(const i of Object.values(ids))await docsDeEjemplo(db,i);
   const ing=async ph=>{const t=(await call('','/api/ingreso',{role:'chofer',phone:ph,password:'clave-chofer'})).token;await call(t,'/api/disponible',{available:true});return t};
   ch1=await ing('1100000001');ch2=await ing('1100000002');
   cli=(await call('','/api/registro',{name:'Ana',phone:'1100000003',password:'clave-cliente'})).token;
@@ -114,6 +119,53 @@ test('direcciones: sugerencias, barrio automático y respaldo',async()=>{
   assert.equal((await call(cli2,'/api/direcciones',{q:'corri'})).sugerencias.length,1);assert.equal((await call(ch1,'/api/direcciones',{q:'corri'})).code,403);
   const{id}=await call(cli2,'/api/pedidos',{...p,total:q.total}),t=(await call(cli2,'/api/estado')).trips.find(t=>t.id===id);assert.deepEqual([t.from_addr,t.from_zone,t.to_addr,t.to_zone],['Corrientes 1234, 3B','San Nicolás','Santa Fe 3200','Palermo']);
   await call(cli2,`/api/pedidos/${id}/cancelar`,{})});
+test('simulación: el auto se mueve según el estado',async()=>{
+  assert.deepEqual(avance([[0,0],[0,1],[0,2]],.75),[0,1.5]);const at=new Date(0),t={status:4,events:[{status:4,at}],route:[[-34.6,-58.4],[-34.6,-58.5]],from_zone:'Flores',to_zone:'Palermo'};
+  assert.ok(Math.abs(simular(t,36568).driver_loc.lon+58.45)<.001,'a mitad de camino');assert.equal(simular(t,99e3).driver_loc.moving,false);
+  assert.equal((await call(ch1,'/api/simular',{on:true})).code,403);await call(adm,'/api/simular',{on:true});
+  const{id}=await pedir(cli2);let a=await call(ch1,'/api/aviso');assert.deepEqual(a.offers.find(o=>o.id===id),{id,from_zone:'Caballito',to_zone:'Palermo',day:null,slot:null,neto:a.offers.find(o=>o.id===id).neto});
+  await call(ch1,`/api/pedidos/${id}/aceptar`,{});a=await call(ch1,'/api/aviso');assert.deepEqual([a.trip,a.asignados.length,a.simular],[{id,status:1},1,true]);
+  const ver=async()=>(await call(cli2,'/api/estado')).trips.find(t=>t.id===id).driver_loc;assert.equal(await ver(),null);
+  await call(ch1,`/api/pedidos/${id}/avanzar`,{from:1});assert.equal((await call(ch1,'/api/ubicacion',{lat:1,lon:1})).code,200);let l=await ver();assert.ok(l.sim&&l.moving&&l.lat<-34);
+  await call(ch1,`/api/pedidos/${id}/avanzar`,{from:2});l=await ver();assert.deepEqual([l.lat,l.lon,l.moving],[-34.619,-58.442,false]);
+  await call(ch1,`/api/pedidos/${id}/avanzar`,{from:3});assert.equal((await ver()).moving,true);await call(ch1,`/api/pedidos/${id}/avanzar`,{from:4});assert.equal(await ver(),null);
+  await call(adm,'/api/simular',{on:false});assert.equal((await call(adm,'/api/estado')).simular,false)});
+test('validación: documentos, vencimientos, selfie y suspensión',async()=>{
+  const jpg=Buffer.concat([Buffer.from([0xff,0xd8,0xff]),Buffer.alloc(500)]).toString('base64'),luego=new Date(Date.now()+400*864e5).toISOString().slice(0,10);
+  const{id}=await call(adm,'/api/choferes',{name:'Nueva',phone:'1100000009',vehicle:1,plate:'x1',password:'clave-chofer'}),t=(await call('','/api/ingreso',{role:'chofer',phone:'1100000009',password:'clave-chofer'})).token;
+  assert.equal((await call(t,'/api/disponible',{available:true})).code,403);let S=await call(t,'/api/estado');assert.ok(!S.user.enabled&&S.documentos.length===8&&S.documentos.every(d=>d.state==='Falta'));
+  const sub=(kind,x={})=>call(t,'/api/documentos',{kind,data:jpg,expires:luego,...x});
+  assert.equal((await sub('licencia_frente',{category:'B1'})).code,400,'camión con licencia de auto');assert.equal((await sub('vtv',{expires:'2020-01-01'})).code,400);assert.equal((await sub('dni',{data:'eA=='})).code,400);
+  for(const d of S.documentos)assert.equal((await sub(d.kind,{category:'C1'})).code,200,d.kind);
+  const lg=async()=>(await call(adm,'/api/estado')).drivers.find(d=>d.id===id);let R=(await lg()).revisar;assert.equal(R.length,8);
+  assert.equal((await call(t,'/api/documentos/'+R[0].id)).code,403,'solo el backoffice ve las imágenes');assert.equal((await call('','/api/documentos/'+R[0].id)).code,401);assert.equal((await call(adm,'/api/documentos/'+R[0].id)).data,jpg);
+  assert.equal((await call(adm,'/api/documentos/'+R[0].id,{ok:false})).code,400,'pide motivo');await call(adm,'/api/documentos/'+R[0].id,{ok:false,note:'Borrosa'});assert.equal((await call(adm,'/api/documentos/'+R[0].id)).code,404,'se borra la imagen');
+  for(const x of R.slice(1))assert.equal((await call(adm,'/api/documentos/'+x.id,{ok:true})).code,200);S=await call(t,'/api/estado');assert.ok(!S.user.enabled);assert.equal(S.documentos.find(d=>d.state==='Rechazado').note,'Borrosa');
+  await sub(R[0].kind);await call(adm,'/api/documentos/'+(await lg()).revisar[0].id,{ok:true});assert.ok((await call(t,'/api/estado')).user.enabled);assert.deepEqual(await call(t,'/api/disponible',{available:true}),{code:200});
+  // selfie cada 7 días
+  await db.query(`update documents set at=now()-interval '8 days' where user_id=$1`,[id]);assert.equal((await call(t,'/api/disponible',{available:true})).selfie,true);await call(t,'/api/disponible',{available:true,selfie:jpg});R=(await lg()).revisar;assert.equal(R[0].kind,'control');
+  await call(adm,'/api/documentos/'+R[0].id,{ok:false,note:'Es otra persona.'});assert.match((await call(t,'/api/estado')).user.suspended,/no coincide/);await call(adm,`/api/cuentas/${id}/suspender`,{});assert.ok((await call(t,'/api/estado')).user.enabled);
+  // vencido
+  await db.query(`update documents set expires=current_date-2 where user_id=$1 and kind='vtv'`,[id]);S=await call(t,'/api/estado');assert.ok(!S.user.enabled);assert.equal(S.documentos.find(d=>d.kind==='vtv').state,'Vencido');
+  assert.equal((await call(adm,`/api/choferes/${id}/ejemplo`,{})).code,404,'solo en pruebas');await call(adm,'/api/choferes/'+id,{name:'Nueva',phone:'1100000009',vehicle:1,plate:'x1',active:false})});
+test('seguridad del viaje: carga prohibida, código, emergencia, bloqueo y promedio bajo',async()=>{
+  assert.equal((await pedir(cli2,{permitido:false})).code,400);const{id}=await pedir(cli2);await call(ch1,`/api/pedidos/${id}/aceptar`,{});await call(ch1,`/api/pedidos/${id}/avanzar`,{from:1});
+  const code=(await call(cli2,'/api/estado')).trips.find(t=>t.id===id).code;assert.match(code,/^\d{4}$/);assert.equal((await call(ch1,'/api/estado')).trips.find(t=>t.id===id).code,null,'el chofer no lo ve');
+  assert.equal((await call(ch1,`/api/pedidos/${id}/avanzar`,{from:2,code:'x'})).code,400);assert.equal((await call(ch1,`/api/pedidos/${id}/avanzar`,{from:2,code})).code,200);
+  for(let k=0;k<2;k++)assert.equal((await call(cli2,`/api/pedidos/${id}/emergencia`,{})).code,200);assert.equal((await call(adm,'/api/estado')).support.find(g=>g.name==='Beto').cases.filter(k=>k.kind==='Urgente'&&k.trip_id===id).length,1);
+  assert.equal((await call(cli2,`/api/pedidos/${id}/bloquear`,{})).code,409);for(const from of[3,4])await call(ch1,`/api/pedidos/${id}/avanzar`,{from});assert.equal((await call(cli2,`/api/pedidos/${id}/bloquear`,{})).code,200);
+  const b=(await pedir(cli2)).id;assert.ok(!(await call(ch1,'/api/estado')).offers.some(o=>o.id===b));assert.equal((await call(ch1,`/api/pedidos/${b}/aceptar`,{})).code,409);assert.equal((await call(adm,`/api/pedidos/${b}/asignar`,{driver_id:ids.a})).code,409);assert.equal((await call(ch2,`/api/pedidos/${b}/aceptar`,{})).code,200);
+  await call(adm,`/api/pedidos/${b}/cancelar`,{});await db.query('delete from blocks');
+  await db.query(`insert into trips(client_id,driver_id,status,from_zone,from_addr,to_zone,to_addr,items,vehicle,helper,floors,pay,km,lines,total,fee_pct,stars) select client_id,$1,5,from_zone,from_addr,to_zone,to_addr,items,vehicle,helper,floors,pay,km,lines,total,fee_pct,1 from trips,generate_series(1,3) where id=$2`,[ids.b,id]);
+  assert.equal((await call(ch2,'/api/estado')).user.suspended,null);const z=(await pedir(cli2)).id;await call(ch2,`/api/pedidos/${z}/aceptar`,{});for(const from of[1,2,3,4])await call(ch2,`/api/pedidos/${z}/avanzar`,{from});await call(cli2,`/api/pedidos/${z}/calificar`,{stars:2});
+  assert.match((await call(ch2,'/api/estado')).user.suspended,/menor a 4/);await call(adm,`/api/cuentas/${ids.b}/suspender`,{});await call(ch2,'/api/disponible',{available:true});assert.ok((await call(ch2,'/api/estado')).user.available)});
+test('incentivos: descuento del segundo flete, tope, reintegro e insignias',async()=>{
+  const c3=(await call('','/api/registro',{name:'Caro',phone:'1100000008',password:'clave-cliente'})).token,q=()=>call(c3,'/api/cotizar',pedido),hacer=async()=>{const{id}=await pedir(c3);assert.equal((await call(ch1,`/api/pedidos/${id}/aceptar`,{})).code,200);for(const from of[1,2,3,4])assert.equal((await call(ch1,`/api/pedidos/${id}/avanzar`,{from})).code,200);return id};
+  const lleno=(await q()).total;await hacer();assert.equal((await q()).total,lleno*.9);assert.deepEqual((await call(c3,'/api/estado')).user.insignias,['Primer flete']);
+  await call(adm,'/api/incentivos',{activo:true,porcentaje:10,tope:100});assert.equal((await q()).total,lleno,'sin tope no hay descuento');await call(adm,'/api/incentivos',{activo:true,porcentaje:10,tope:1e6});
+  const[a,b]=await Promise.all([pedir(c3),pedir(c3)]);assert.deepEqual([a.code,b.code].sort(),[200,409],'un solo descuento');await call(c3,`/api/pedidos/${a.id??b.id}/cancelar`,{});
+  const id=await hacer(),t=(await call(ch1,'/api/estado'));assert.equal(t.trips.find(t=>t.id===id).discount,lleno*.1);assert.ok(t.reintegro>=lleno*.1);assert.equal((await q()).total,lleno);
+  const d=(await call(adm,'/api/estado')).incentivos.deudas.find(d=>d.id===ids.a);assert.equal((await call(adm,`/api/choferes/${ids.a}/reintegrar`,{total:1})).code,409);assert.equal((await call(adm,`/api/choferes/${ids.a}/reintegrar`,{total:d.total})).code,200);assert.equal((await call(ch1,'/api/estado')).reintegro,0)});
 test('foto del chofer',async()=>{
   assert.equal((await call(ch1,'/api/foto',{data:Buffer.from('<svg>'.repeat(50)).toString('base64')})).code,400);assert.equal((await call(cli,'/api/foto',{data:''})).code,403);
   const jpg=Buffer.concat([Buffer.from([0xff,0xd8,0xff]),Buffer.alloc(90000)]);assert.equal((await call(ch1,'/api/foto',{data:jpg.toString('base64')})).code,200);
