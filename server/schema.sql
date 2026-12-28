@@ -56,3 +56,38 @@ alter table users add column if not exists lat float8, add column if not exists 
 create or replace view reputation as select u.id user_id,count(t.id) trips,
   avg(case u.role when 'chofer' then t.stars else t.client_stars end)::float8 stars,count(case u.role when 'chofer' then t.stars else t.client_stars end) votes
   from users u left join trips t on t.status=5 and t.cancelled_by is null and((u.role='chofer' and t.driver_id=u.id)or(u.role='cliente' and t.client_id=u.id)) group by u.id;
+-- Sugerencias con decisión (reemplaza a la conversación de "suggestions", que queda solo como archivo).
+create table if not exists ideas(
+  id bigint generated always as identity primary key, user_id bigint not null references users on delete cascade, body text not null,
+  status text not null default 'Pendiente' check(status in('Pendiente','Aceptada','Descartada')), note text,
+  created_at timestamptz not null default now(), decided_at timestamptz);
+create index if not exists ideas_user on ideas(user_id);
+alter table tickets add column if not exists idea_id bigint unique references ideas on delete set null;
+-- Soporte: chat con el bot. support_step guarda qué problema está contando la persona, si el bot le pidió detalles.
+alter table users add column if not exists support_step jsonb;
+create table if not exists support_messages(
+  id bigint generated always as identity primary key, user_id bigint not null references users on delete cascade,
+  author_id bigint references users, body text not null, options jsonb, at timestamptz not null default now()); -- author_id nulo = bot
+-- Lo que el bot no puede resolver solo.
+create table if not exists cases(
+  id bigint generated always as identity primary key, user_id bigint not null references users on delete cascade, trip_id bigint references trips on delete set null,
+  kind text not null, detail text not null, resolution text, created_at timestamptz not null default now(), resolved_at timestamptz);
+create index if not exists cases_user on cases(user_id);
+create index if not exists support_user on support_messages(user_id,id);
+create table if not exists faqs(
+  id bigint generated always as identity primary key, audience text not null check(audience in('Todos','Cliente','Chofer')),
+  question text not null, keywords text not null, answer text not null, active boolean not null default true);
+-- Una sola vez: cada mensaje viejo pasa a ser una sugerencia, con la respuesta que haya tenido como nota.
+do $$ begin
+  if not exists(select 1 from settings where key='ideas_migradas') then
+    insert into ideas(id,user_id,body,status,note,created_at) overriding system value
+      select s.id,s.user_id,s.body,case when exists(select 1 from tickets t where t.suggestion_id=s.id) then 'Aceptada' else 'Pendiente' end,
+        (select r.body from suggestions r where r.user_id=s.user_id and r.author_id<>s.user_id and r.id>s.id
+          and not exists(select 1 from suggestions x where x.user_id=s.user_id and x.author_id=s.user_id and x.id>s.id and x.id<r.id) order by r.id limit 1),s.at
+      from suggestions s where s.author_id=s.user_id;
+    perform setval(pg_get_serial_sequence('ideas','id'),coalesce((select max(id) from ideas),0)+1,false);
+    update tickets t set idea_id=suggestion_id where suggestion_id is not null and exists(select 1 from ideas i where i.id=t.suggestion_id)
+      and not exists(select 1 from tickets o where o.suggestion_id=t.suggestion_id and o.id<t.id);
+    insert into settings values('ideas_migradas','true');
+  end if;
+end $$;

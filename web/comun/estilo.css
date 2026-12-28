@@ -53,3 +53,7 @@ form.say{grid-template-columns:1fr auto;gap:8px}
 .tablero{display:grid;grid-template-columns:repeat(4,minmax(220px,1fr));gap:12px;overflow-x:auto;align-items:start}.tablero>div{background:var(--soft);border-radius:12px;padding:10px;display:grid;gap:10px}.tablero .card{padding:10px;overflow-wrap:anywhere}
 .chapas{display:flex;flex-wrap:wrap;gap:6px}.chapas span{font-size:13px;font-weight:600;border:1px solid var(--line);border-radius:99px;padding:2px 9px}.chapas .bad{border-color:currentColor}
 .box.row{display:flex}.row h2{flex:1 1 auto}
+.texto{white-space:pre-line;overflow-wrap:anywhere}
+.opciones button{border-radius:20px}
+.idea{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:center}.idea button.si{background:#1c6b45;border-color:#1c6b45;color:#fff}
+@media(max-width:600px){.idea{grid-template-columns:1fr}}

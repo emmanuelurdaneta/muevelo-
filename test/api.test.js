@@ -52,13 +52,39 @@ test('vehículo, rechazo y permisos',async()=>{const{id}=await pedir(cli,{vehicl
   assert.equal((await call(cli2,`/api/pedidos/${id}/cancelar`,{})).code,404);assert.equal((await call(cli2,'/api/estado')).trips.length,0);
   for(const p of['tarifas','choferes'])assert.equal((await call(cli,'/api/'+p,{})).code,403);
   assert.equal((await call('x','/api/estado')).code,401)});
-test('sugerencias: cada uno ve la suya y soporte responde',async()=>{
-  for(const[t,b]of[[cli,'Falta mi barrio'],[ch1,'Botón más grande']])assert.equal((await call(t,'/api/sugerencias',{body:b,user_id:1})).code,200);
-  const L=(await call(adm,'/api/estado')).suggestions;assert.deepEqual(L.map(x=>x.role),['chofer','cliente']);
-  assert.equal((await call(adm,'/api/sugerencias',{user_id:L[1].id,body:'Gracias'})).code,200);
-  assert.deepEqual((await call(cli,'/api/estado')).suggestions.map(m=>[m.role,m.body]),[['cliente','Falta mi barrio'],['admin','Gracias']]);
-  assert.equal((await call(ch1,'/api/estado')).suggestions.length,1);assert.equal((await call(cli2,'/api/estado')).suggestions.length,0);
-  assert.equal((await call(cli,'/api/sugerencias',{body:' '})).code,400);assert.equal((await call(adm,'/api/sugerencias',{user_id:1,body:'x'})).code,404)});
+test('sugerencias: aceptar crea un ticket y descartar lo cierra',async()=>{
+  for(const[t,b]of[[cli,'Falta mi barrio'],[ch1,'Botón más grande']])assert.equal((await call(t,'/api/sugerencias',{body:b})).code,200);
+  let E=await call(adm,'/api/estado');const[x,y]=['Falta mi barrio','Botón más grande'].map(b=>E.ideas.find(i=>i.body===b).id);
+  assert.equal((await call(cli,'/api/sugerencias/'+x,{status:'Aceptada'})).code,403);
+  for(let k=0;k<2;k++)assert.equal((await call(adm,'/api/sugerencias/'+x,{status:'Aceptada'})).code,200);
+  assert.equal((await call(adm,'/api/sugerencias/'+y,{status:'Descartada',note:'Ya existe'})).code,200);
+  E=await call(adm,'/api/estado');assert.deepEqual(E.tickets.map(t=>[t.title,t.area,t.status,t.from_name]),[['Falta mi barrio','Cliente','Nuevo','Ana']]);
+  const m=(await call(ch1,'/api/estado')).ideas;assert.deepEqual(m.map(i=>[i.state,'note'in i,'status'in i]),[['Enviada',false,false]]);assert.equal((await call(cli,'/api/estado')).ideas[0].state,'Aceptada');assert.equal((await call(cli2,'/api/estado')).ideas.length,0);
+  await call(adm,'/api/sugerencias/'+x,{status:'Descartada'});assert.equal((await call(adm,'/api/estado')).tickets[0].status,'Descartado');
+  await call(adm,'/api/sugerencias/'+x,{status:'Aceptada'});assert.equal((await call(adm,'/api/estado')).tickets[0].status,'Nuevo');
+  assert.equal((await call(adm,'/api/sugerencias/999',{status:'Aceptada'})).code,404)});
+test('soporte: el bot resuelve en el momento',async()=>{
+  const di=async(t,b)=>{const r=await call(t,'/api/soporte',typeof b==='string'?{body:b}:b);assert.equal(r.code,200,r.error);const m=(await call(t,'/api/estado')).support.messages.at(-1);assert.equal(m.role,'bot','siempre contesta el bot');return m};
+  for(const t of(await call(cli,'/api/estado')).trips)if(!t.cancelled_by&&t.status<5)await call(adm,`/api/pedidos/${t.id}/cancelar`,{});
+  assert.match((await di(cli,{menu:true})).body,/En qué te ayudo/);assert.match((await di(cli,'¿Cuánto CUESTA un viaje?')).body,/50\.000/);assert.match((await di(cli,'donde está mi flete')).body,/No tenés fletes/);assert.match((await di(ch2,'cuándo cobro?')).body,/0 %/);
+  // cancelar con confirmación
+  let{id}=await pedir(cli);let m=await di(cli,'quiero cancelar');assert.match(m.body,new RegExp('¿Cancelo el pedido '+id));
+  assert.equal((await call(cli,'/api/soporte',{accion:'cancelar_si',trip:1})).code,409,'solo opciones ofrecidas');
+  assert.match((await di(cli,{accion:'cancelar_si',trip:id})).body,/cancelé/);assert.equal((await call(cli,'/api/estado')).trips[0].cancelled_by,'cliente');
+  // el cliente pide otro chofer
+  id=(await pedir(cli)).id;await call(ch1,`/api/pedidos/${id}/aceptar`,{});m=await di(cli,'el chofer no viene');assert.ok(m.options.some(o=>o.a==='otro_chofer'));await di(cli,{accion:'otro_chofer',trip:id});
+  assert.equal((await call(cli,'/api/estado')).trips[0].driver_name,null);assert.ok(!(await call(ch1,'/api/estado')).offers.some(o=>o.id===id));
+  // el chofer lo libera
+  await call(ch2,`/api/pedidos/${id}/aceptar`,{});await call(ch2,`/api/pedidos/${id}/avanzar`,{from:1});await di(ch2,'no puedo ir');await di(ch2,{accion:'soltar_si',trip:id});assert.equal((await call(cli,'/api/estado')).trips[0].status,0);
+  // con la carga arriba no se puede soltar: queda un caso
+  await call(adm,`/api/pedidos/${id}/asignar`,{driver_id:ids.a});for(const from of[1,2])await call(ch1,`/api/pedidos/${id}/avanzar`,{from});assert.match((await di(ch1,'no puedo seguir')).body,/no puedo pasarlo/);assert.match((await di(ch1,'Pinché una rueda')).body,/caso 1/);
+  assert.match((await di(cli,'Tuve un accidente')).body,/911/);assert.match((await di(cli,'xyz zzz')).body,/No entendí/);assert.match((await di(cli,{accion:'registrar'})).body,/caso 3/);
+  const g=(await call(adm,'/api/estado')).support;assert.deepEqual(g.find(x=>x.name==='Ana').cases.map(k=>[k.kind,k.detail]),[['Otro problema','xyz zzz'],['Urgente','Tuve un accidente']]);
+  const a=g.find(x=>x.name==='Chofer a');assert.equal(a.cases[0].trip_id,id);assert.equal((await call(cli,'/api/soporte/'+a.id,{body:'x'})).code,403);
+  assert.equal((await call(adm,'/api/soporte/'+a.id,{body:'Fue la grúa',caso:1})).code,200);assert.equal((await call(adm,'/api/soporte/'+a.id,{body:'x',caso:1})).code,409);assert.match((await call(ch1,'/api/estado')).support.messages.at(-1).body,/Caso 1 resuelto/);
+  assert.match((await di(ch1,'hola')).body,/ayudo/);await call(adm,`/api/pedidos/${id}/cancelar`,{});
+  const f={audience:'Todos',question:'¿Llevan mascotas?',keywords:'mascota, perro',answer:'Sí.',active:true},q=await call(adm,'/api/respuestas',f);assert.equal((await di(cli,'llevo mi perro')).body,'Sí.');
+  await call(adm,'/api/respuestas/'+q.id,{...f,active:false});assert.match((await di(cli,'llevo mi perro')).body,/No entendí/)});
 test('mapa: precio por recorrido real y ubicación del chofer',async()=>{
   const p={from_zone:'San Nicolás',to_zone:'Palermo',from_addr:'Corrientes 1234',to_addr:'Santa Fe 3200'};
   const q=await call(cli,'/api/cotizar',{...pedido,...p});assert.equal(q.km,12);assert.equal(q.route.length,2);
@@ -75,11 +101,11 @@ test('foto del chofer',async()=>{
   const jpg=Buffer.concat([Buffer.from([0xff,0xd8,0xff]),Buffer.alloc(90000)]);assert.equal((await call(ch1,'/api/foto',{data:jpg.toString('base64')})).code,200);
   const k=(await call(ch1,'/api/estado')).user.photo,r=await fetch(`${base}/foto/${k}.jpg`);assert.equal(r.headers.get('content-type'),'image/jpeg');assert.equal((await r.arrayBuffer()).byteLength,90003);
   assert.equal((await fetch(`${base}/foto/${'a'.repeat(24)}.jpg`)).status,404)});
-test('tickets desde una sugerencia',async()=>{
-  const s=(await call(adm,'/api/estado')).suggestions.find(x=>x.role==='cliente').messages[0].id,t={title:'Sumar barrios',detail:'',kind:'Mejora',area:'Cliente',priority:'Alta',status:'Nuevo'};
-  assert.equal((await call(cli,'/api/tickets',t)).code,403);const{id}=await call(adm,'/api/tickets',{...t,suggestion_id:s});
+test('tickets',async()=>{
+  const t={title:'Sumar barrios',detail:'',kind:'Mejora',area:'Cliente',priority:'Alta',status:'Nuevo'};
+  assert.equal((await call(cli,'/api/tickets',t)).code,403);const{id}=await call(adm,'/api/tickets',t);
   assert.equal((await call(adm,'/api/tickets/'+id,{...t,status:'Listo'})).code,200);assert.equal((await call(adm,'/api/tickets/'+id,{...t,status:'x'})).code,400);assert.equal((await call(adm,'/api/tickets/999',t)).code,404);
-  const k=(await call(adm,'/api/estado')).tickets[0];assert.deepEqual([k.status,k.from_name,k.suggestion_id],['Listo','Ana',s])});
+  assert.equal((await call(adm,'/api/estado')).tickets[0].status,'Listo')});
 test('precio cambiado, fecha pasada y límite de pedidos',async()=>{
   assert.equal((await call(cli2,'/api/pedidos',{...pedido,total:1})).code,409);
   assert.equal((await pedir(cli2,{day:'2020-01-01',slot:'tarde'})).code,400);assert.equal((await pedir(cli2,{day:'2030-02-30',slot:'tarde'})).code,400);

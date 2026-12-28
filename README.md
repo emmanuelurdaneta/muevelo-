@@ -36,7 +36,12 @@ Usa servicios gratuitos, sin claves: mapa de OpenStreetMap, direcciones de Geore
 
 La ubicación del chofer se guarda solo con un flete en curso, si él la activa. El cliente la ve desde que el chofer sale hacia el retiro hasta la entrega, y al entregar se borra.
 
+## Ayuda, sugerencias y tickets
+- **Sugerencias**: en el backoffice se aceptan (✓, crea el ticket) o se descartan (✗). La persona ve cuándo se aceptó y cuándo ya está en la app; una descartada le sigue figurando como enviada.
+- **Soporte**: `server/bot.js` reconoce palabras clave y responde en el momento, sin inteligencia artificial ni costo. También resuelve: cancela un pedido, busca otro chofer o libera un flete, siempre con confirmación y antes de la carga. Lo que no puede resolver queda como caso en el backoffice. Las preguntas frecuentes se editan en la pestaña Bot.
+
 ## Límites conocidos
+- El bot solo entiende las palabras cargadas; si no reconoce el mensaje, ofrece opciones o registrar un caso.
 - Si no se encuentra una dirección, el precio se calcula entre los centros aproximados de los 48 barrios.
 - La ubicación del chofer se actualiza con la app abierta y en pantalla.
 - El aviso sonoro de pedidos nuevos funciona con la app abierta. Con la app cerrada hacen falta notificaciones push (Firebase).

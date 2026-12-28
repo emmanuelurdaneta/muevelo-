@@ -2,47 +2,63 @@ import {$,html,put,app,money,vivo,estado,cuando,extras,ruta,detalle,pasos,contac
 const TAR=[['base0','Base utilitario ($)'],['base1','Base camión chico ($)'],['km','Km extra ($)'],['incluidos','Km incluidos'],['ayudante','Ayudante ($)'],['piso','Piso por escalera ($)'],['comision','Comisión (%)']];
 import {crearMapa,deFlete} from '../comun/mapa.js';
 const mapa=crearMapa(),COL=['Nuevo','En análisis','En desarrollo','Listo'],PRI=['Alta','Media','Baja'];
-let ponerCel,editTk=null,sugTk=null,area='Todas',conv=null,sel=null,tab='pedidos',edit=null,filtro='curso';
+let ponerCel,editTk=null,verIdeas='Pendiente',faq=null,area='Todas',conv=null,sel=null,tab='pedidos',edit=null,filtro='curso';
 const hoy=()=>new Date().toLocaleDateString('en-CA',{timeZone:'America/Argentina/Buenos_Aires'});
 const espera=t=>vivo(t)&&t.status===0&&Date.now()-new Date(t.created_at)>5*60e3;
 function entrar(c){if($('tabs'))return;
-  $('app').innerHTML=html`<nav class="tabs" id="tabs">${['pedidos','choferes','tarifas','sugerencias','tickets'].map(x=>html`<button data-act="tab" data-tab="${x}">${x[0].toUpperCase()+x.slice(1)}</button>`)}<button data-act="tab" data-tab="cuenta">Mi clave</button></nav>
+  $('app').innerHTML=html`<nav class="tabs" id="tabs">${['pedidos','choferes','tarifas','sugerencias','tickets','soporte','bot'].map(x=>html`<button data-act="tab" data-tab="${x}">${x[0].toUpperCase()+x.slice(1)}</button>`)}<button data-act="tab" data-tab="cuenta">Mi clave</button></nav>
   <section id="t-pedidos" class="pila"></section>
   <section id="t-choferes" class="cols" hidden><div id="lch" class="pila"></div><form id="fch" class="card"><h3 id="cht"></h3><label>Nombre<input id="cn" required maxlength="80"></label><label>Celular<input id="cp" type="tel" required></label>
   <div class="two"><label>Vehículo<select id="cv">${VEHICULOS.map((v,i)=>html`<option value="${i}">${v}</option>`)}</select></label><label>Patente<input id="cl" required maxlength="12"></label></div>
   <label>Seguro vigente hasta<input id="ci" type="date"></label><label id="lcw">Clave<input id="cw" type="text" minlength="8" autocomplete="off"></label><label class="check" id="lca"><input type="checkbox" id="ca">Cuenta activa</label>
   <button class="go">Guardar chofer</button><button type="button" id="cno">Cancelar</button></form></section>
   <section id="t-tarifas" hidden><form id="ft" class="card"><h3>Tarifas y comisión</h3><div class="grid">${TAR.map(([k,l])=>html`<label>${l}<input id="r-${k}" type="number" min="0" step="1" required></label>`)}</div><p class="mut">Los cambios valen para los pedidos nuevos.</p><button class="go">Guardar tarifas</button></form></section>
-  <section id="t-sugerencias" class="cols" hidden><div id="lsu" class="pila"></div><div id="csu" class="card"></div></section>
+  <section id="t-sugerencias" class="pila" hidden></section>
+  <section id="t-soporte" class="cols" hidden><div id="lsu" class="pila"></div><div id="csu" class="card"></div></section>
+  <section id="t-bot" class="cols" hidden><div id="lfa" class="pila"></div><form id="ffa" class="card"><h3 id="fat"></h3><label>Pregunta<input id="fa-question" required maxlength="120"></label><label>Palabras que la activan, separadas por coma<input id="fa-keywords" required maxlength="400"></label><label>Respuesta<textarea id="fa-answer" rows="5" required maxlength="1000"></textarea></label><p class="mut">{tarifas} y {comision} se completan con los valores actuales.</p>
+  <label>Para quién<select id="fa-audience"><option>Todos</option><option>Cliente</option><option>Chofer</option></select></label><label class="check"><input type="checkbox" id="fa-active">Activa</label><button class="go">Guardar respuesta</button><button type="button" id="fano">Cancelar</button></form></section>
   <section id="t-tickets" class="pila" hidden><form id="ftk" class="card" hidden><h3 id="tkt"></h3><p class="mut" id="tko"></p><label>Título<input id="tk-title" required maxlength="120"></label><label>Detalle<textarea id="tk-detail" rows="4" maxlength="3000"></textarea></label>
   <div class="grid">${[['kind','Tipo',['Mejora','Problema','Idea']],['area','Parte de la app',['Cliente','Chofer','Backoffice','General']],['priority','Prioridad',PRI],['status','Estado',[...COL,'Descartado']]].map(([k,l,o])=>html`<label>${l}<select id="tk-${k}">${o.map(x=>html`<option>${x}</option>`)}</select></label>`)}</div>
   <div class="two"><button type="button" id="tkno">Cancelar</button><button class="go">Guardar ticket</button></div></form><div id="ltk" class="pila"></div></section>
   <section id="t-cuenta" hidden><form id="fk" class="card"><h3>Cambiar mi clave</h3><label>Clave actual<input id="k1" type="password" required autocomplete="current-password"></label><label>Clave nueva<input id="k2" type="password" minlength="8" required autocomplete="new-password"></label><button class="go">Cambiar clave</button></form></section>`;
   ponerCel=mascara($('cp'));verClave($('k1'));verClave($('k2'));
   $('tkno').onclick=()=>$('ftk').hidden=true;
-  $('ftk').onsubmit=async e=>{e.preventDefault();if(await c.hacer(e.submitter,()=>c.call('tickets'+(editTk?'/'+editTk:''),{...Object.fromEntries(CAMPOS.map(k=>[k,$('tk-'+k).value])),suggestion_id:sugTk}))){$('ftk').hidden=true;aviso('Ticket guardado.')}};
+  $('ftk').onsubmit=async e=>{e.preventDefault();if(await c.hacer(e.submitter,()=>c.call('tickets'+(editTk?'/'+editTk:''),{...Object.fromEntries(CAMPOS.map(k=>[k,$('tk-'+k).value]))}))){$('ftk').hidden=true;aviso('Ticket guardado.')}};
   document.addEventListener('change',e=>{const id=+e.target.dataset?.mover;if(id){const k=c.S.tickets.find(k=>k.id===id);c.hacer(null,()=>c.call('tickets/'+id,{...k,status:e.target.value}))}});
+  $('fano').onclick=()=>abrirFaq(null);abrirFaq(null);
+  $('ffa').onsubmit=async e=>{e.preventDefault();if(await c.hacer(e.submitter,()=>c.call('respuestas'+(faq?'/'+faq:''),{...Object.fromEntries(FA.map(k=>[k,$('fa-'+k).value])),active:$('fa-active').checked}))){abrirFaq(null);aviso('Respuesta guardada.')}};
   $('cno').onclick=()=>editar(null);
   $('fch').onsubmit=async e=>{e.preventDefault();if(await c.hacer(e.submitter,()=>c.call('choferes'+(edit?'/'+edit:''),{name:$('cn').value,phone:$('cp').value,vehicle:+$('cv').value,plate:$('cl').value,insured_until:$('ci').value,password:$('cw').value,active:$('ca').checked}))){editar(null);aviso('Chofer guardado.')}};
   $('ft').onsubmit=async e=>{e.preventDefault();if(await c.hacer(e.submitter,()=>c.call('tarifas',Object.fromEntries(TAR.map(([k])=>[k,+$('r-'+k).value])))))aviso('Tarifas guardadas.')};
   $('fk').onsubmit=async e=>{e.preventDefault();if(await c.hacer(e.submitter,()=>c.call('clave',{current:$('k1').value,password:$('k2').value}))){e.target.reset();aviso('Clave cambiada.')}};
   editar(null)}
 const CAMPOS=['title','detail','kind','area','priority','status'];
-function abrirTicket(k,sug){editTk=k?.id??null;sugTk=sug?.id??null;$('tkt').textContent=k?'Ticket '+k.id:'Nuevo ticket';$('tko').textContent=sug?'A partir de la sugerencia de '+sug.name+'.':k?.from_name?`Sugerido por ${k.from_name}.`:'';
-  const v=k??{title:'',detail:sug?.body??'',kind:'Mejora',area:sug?(sug.role==='chofer'?'Chofer':'Cliente'):'General',priority:'Media',status:'Nuevo'};CAMPOS.forEach(x=>$('tk-'+x).value=v[x]);$('ftk').hidden=false;$('tk-title').focus();scrollTo(0,0)}
+const FA=['question','keywords','answer','audience'];
+function abrirFaq(f){faq=f?.id??null;$('fat').textContent=f?'Editar respuesta':'Nueva respuesta';FA.forEach(k=>$('fa-'+k).value=f?.[k]??(k==='audience'?'Todos':''));$('fa-active').checked=f?.active??true;$('fano').hidden=!f}
+function abrirTicket(k){editTk=k?.id??null;$('tkt').textContent=k?'Ticket '+k.id:'Nuevo ticket';$('tko').textContent=k?.from_name?`Sugerido por ${k.from_name}.`:'';
+  const v=k??{title:'',detail:'',kind:'Mejora',area:'General',priority:'Media',status:'Nuevo'};CAMPOS.forEach(x=>$('tk-'+x).value=v[x]);$('ftk').hidden=false;$('tk-title').focus();scrollTo(0,0)}
 function tickets(K){const L=K.filter(k=>area==='Todas'||k.area===area).sort((a,b)=>PRI.indexOf(a.priority)-PRI.indexOf(b.priority)||b.id-a.id),des=L.filter(k=>k.status==='Descartado');
   const ficha=k=>html`<div class="card"><b>${k.title}</b><div class="chapas"><span>${k.kind}</span><span>${k.area}</span><span class="${k.priority==='Alta'?'bad':''}">Prioridad ${k.priority.toLowerCase()}</span></div><span class="mut">Ticket ${k.id}${k.from_name?'. Sugerido por '+k.from_name:''}</span>
     <label>Estado<select id="mv${k.id}" data-mover="${k.id}">${[...COL,'Descartado'].map(s=>html`<option ${s===k.status?'selected':''}>${s}</option>`)}</select></label><button data-act="ticket" data-id="${k.id}">Ver o editar</button></div>`;
   put($('ltk'),html`<div class="row"><h2>Tickets</h2><button data-act="ticket">Crear ticket</button></div><div class="tabs">${['Todas','Cliente','Chofer','Backoffice','General'].map(a=>html`<button data-act="area" data-k="${a}" aria-pressed="${a===area}">${a}</button>`)}</div>
   <div class="tablero">${COL.map(s=>{const X=L.filter(k=>k.status===s);return html`<div><h3>${s} (${X.length})</h3>${X.map(ficha)}</div>`})}</div>${des.length>0&&html`<h3>Descartados (${des.length})</h3><div class="grid">${des.map(ficha)}</div>`}`)}
 function editar(d){edit=d?.id??null;$('cht').textContent=d?'Editar a '+d.name:'Sumar un chofer';$('cn').value=d?.name??'';ponerCel(d?.phone??'');$('cv').value=d?.vehicle??0;$('cl').value=d?.plate??'';$('ci').value=d?.insured_until??'';$('cw').value='';$('cw').required=!d;$('lcw').firstChild.data=d?'Clave nueva (vacía para no cambiarla)':'Clave inicial';$('ca').checked=d?.active??true;$('lca').hidden=$('cno').hidden=!d}
-function pintar(c,antes){const{trips:T,drivers:D,totals,rates,suggestions:G,tickets:K}=c.S;tickets(K);
-  if(antes&&antes!==c.S&&T.some(x=>{const y=antes.trips.find(y=>y.id===x.id);return!y||x.messages.filter(m=>m.role!=='admin').length>y.messages.filter(m=>m.role!=='admin').length})||antes&&antes!==c.S&&G.some(g=>g.messages.at(-1).role!=='admin'&&g.messages.at(-1).id>Math.max(0,...antes.suggestions.map(x=>x.messages.at(-1).id))))sonar();
-  document.querySelectorAll('#tabs button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.tab===tab));for(const x of['pedidos','choferes','tarifas','sugerencias','tickets','cuenta'])$('t-'+x).hidden=x!==tab;
-  const falta=G.filter(g=>g.messages.at(-1).role!=='admin').length,s=G.find(g=>g.id===conv)??G[0];conv=s?.id??null;
-  document.querySelector('[data-tab=sugerencias]').textContent=falta?`Sugerencias (${falta} sin responder)`:'Sugerencias';
-  put($('lsu'),html`<h2>Sugerencias</h2>${G.length?G.map(g=>{const m=g.messages.at(-1),p=m.role!=='admin';return html`<button class="trip" data-act="conv" data-id="${g.id}" aria-pressed="${g===s}"><b>${g.role==='chofer'?'Chofer':'Cliente'}</b><span>${g.name}<br><span class="mut">${m.body.slice(0,60)}</span></span><span class="tag ${p?'bad':''}">${p?'Sin responder':'Respondida'}</span></button>`}):html`<p>Todavía no hay sugerencias.</p>`}`);
-  $('csu').hidden=!s;put($('csu'),s?html`${contacto(s.name,s.phone,celular(s.phone))}${mensajes(s.messages,'admin','',m=>{if(m.role==='admin')return'';const k=K.find(k=>k.suggestion_id===m.id);return html`<div class="wrap">${k?html`<button class="link" data-act="ticket" data-id="${k.id}">Ticket ${k.id}: ${k.status}</button>`:html`<button class="link" data-act="aTicket" data-id="${m.id}">Crear ticket con esta sugerencia</button>`}</div>`})}${escribir('sug'+s.id,'sugerencias',1000,s.id)}`:'');
+/** Último caso y última sugerencia, para avisar con sonido cuando entra algo. */
+const nuevos=S=>Math.max(0,...S.support.flatMap(g=>g.cases.map(k=>k.id)))+Math.max(0,...S.ideas.map(i=>i.id));
+function pintar(c,antes){const{trips:T,drivers:D,totals,rates,support:G,ideas:I,faqs:F,tickets:K}=c.S;tickets(K);
+  if(antes&&antes!==c.S&&T.some(x=>{const y=antes.trips.find(y=>y.id===x.id);return!y||x.messages.filter(m=>m.role!=='admin').length>y.messages.filter(m=>m.role!=='admin').length})||antes&&antes!==c.S&&(nuevos(c.S)>nuevos(antes)))sonar();
+  document.querySelectorAll('#tabs button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.tab===tab));for(const x of['pedidos','choferes','tarifas','sugerencias','tickets','soporte','bot','cuenta'])$('t-'+x).hidden=x!==tab;
+  const porDecidir=I.filter(i=>i.status==='Pendiente').length,casos=G.reduce((n,g)=>n+ +g.abiertos,0),s=G.find(g=>g.id===conv)??G[0];conv=s?.id??null;
+  document.querySelector('[data-tab=sugerencias]').textContent=porDecidir?`Sugerencias (${porDecidir})`:'Sugerencias';
+  document.querySelector('[data-tab=soporte]').textContent=casos?`Soporte (${casos})`:'Soporte';
+  const V=I.filter(i=>i.status===verIdeas);
+  put($('t-sugerencias'),html`<h2>Sugerencias</h2><div class="tabs">${[['Pendiente','Por decidir'],['Aceptada','Aceptadas'],['Descartada','Descartadas']].map(([k,l])=>html`<button data-act="verIdeas" data-k="${k}" aria-pressed="${k===verIdeas}">${l} (${I.filter(i=>i.status===k).length})</button>`)}</div>
+  ${V.length?V.map(i=>html`<div class="card idea"><div><b class="texto">${i.body}</b><p class="mut">${i.role==='chofer'?'Chofer':'Cliente'}, ${i.name}, ${hora(i.created_at)}</p>${i.note&&html`<p class="mut">Respuesta: ${i.note}</p>`}${i.ticket&&html`<button class="link" data-act="ticket" data-id="${i.ticket}">Ticket ${i.ticket}: ${i.ticket_status}</button>`}</div>
+    <div class="wrap">${i.status!=='Aceptada'&&html`<button class="si" data-act="decidir" data-k="Aceptada" data-id="${i.id}"><span aria-hidden="true">✓</span> Aceptar</button>`}${i.status!=='Descartada'&&html`<button class="no" data-act="decidir" data-k="Descartada" data-id="${i.id}"><span aria-hidden="true">✗</span> Descartar</button>`}</div></div>`):html`<p>${verIdeas==='Pendiente'?'No hay sugerencias por decidir.':'No hay ninguna.'}</p>`}`);
+  put($('lsu'),html`<h2>Soporte</h2>${G.length?G.map(g=>html`<button class="trip" data-act="conv" data-id="${g.id}" aria-pressed="${g===s}"><b>${g.role==='chofer'?'Chofer':'Cliente'}</b><span>${g.name}<br><span class="mut">${g.messages.at(-1).body.slice(0,60)}</span></span><span class="tag ${+g.abiertos?'bad':''}">${+g.abiertos?`${g.abiertos} ${+g.abiertos>1?'casos':'caso'}`:g.cases.length?'Resuelto':'Sin casos'}</span></button>`):html`<p>Todavía nadie escribió a soporte.</p>`}`);
+  $('csu').hidden=!s;put($('csu'),s?html`${contacto(s.name,s.phone,celular(s.phone))}${s.cases.map(k=>html`<div class="box"><div class="row"><b>Caso ${k.id}: ${k.kind}</b><span class="tag ${k.resolved_at?'':'bad'}">${k.resolved_at?'Resuelto':'Abierto'}</span></div><span class="texto">${k.detail}</span><span class="mut">${hora(k.created_at)}</span>${k.trip_id&&html`<button class="link" data-act="pedido" data-id="${k.trip_id}">Ver pedido ${k.trip_id}</button>`}${k.resolved_at?html`<span class="mut">Respuesta: ${k.resolution}</span>`:escribir('caso'+k.id,'soporte/'+s.id,1000,k.id)}</div>`)}
+  <h3>Conversación</h3>${mensajes(s.messages,'admin','')}${escribir('sop'+s.id,'soporte/'+s.id,1000)}`:'');
+  put($('lfa'),html`<h2>Respuestas del bot</h2>${F.map(f=>html`<button class="trip" data-act="faq" data-id="${f.id}"><b>${f.audience}</b><span>${f.question}<br><span class="mut">${f.answer.slice(0,70)}</span></span><span class="tag ${f.active?'':'bad'}">${f.active?'Activa':'Apagada'}</span></button>`)}`);
   if(!antes)for(const[k]of TAR)$('r-'+k).value=rates[k];
   const L=T.filter(x=>filtro==='todos'||vivo(x)),t=T.find(x=>x.id===sel)??L[0],ocupado=d=>T.some(x=>x.driver_id===d.id&&vivo(x)&&x.status>1),pend=T.filter(espera).length;
   const cand=t?D.filter(d=>d.active&&d.vehicle>=t.vehicle&&d.id!==t.driver_id):[];
@@ -56,9 +72,10 @@ function pintar(c,antes){const{trips:T,drivers:D,totals,rates,suggestions:G,tick
   sel=t?.id??null;mapa($('t-pedidos'),t&&deFlete(t));
   put($('lch'),html`<h2>Choferes</h2>${D.length?D.map(d=>{const v=d.insured_until&&d.insured_until<hoy();return html`<button class="trip" data-act="chofer" data-id="${d.id}">${foto(d.photo,d.name)}<span>${d.name}, ${d.plate}<br>${fama(d.rep)}<br><span class="mut ${v||!d.insured_until?'bad':''}">${VEHICULOS[d.vehicle]}. ${!d.insured_until?'Falta la fecha del seguro':(v?'Seguro vencido el ':'Seguro hasta el ')+d.insured_until.split('-').reverse().join('/')}</span></span><span class="tag ${d.active?'':'bad'}">${!d.active?'Inactivo':d.available?'Disponible':'En pausa'}</span></button>`}):html`<p>Todavía no hay choferes.</p>`}`)}
 app({rol:'admin',titulo:'Fletes',chapa:'Backoffice',ancho:true,alEntrar:entrar,pintar,acciones:{
-  tab:(c,b)=>{tab=b.dataset.tab;c.pintar()},filtro:(c,b)=>{filtro=b.dataset.k;c.pintar()},ver:(c,b)=>{sel=+b.dataset.id;c.pintar()},
+  tab:(c,b)=>{tab=b.dataset.tab;c.pintar();$('t-'+tab).querySelectorAll('.chat').forEach(x=>x.scrollTop=x.scrollHeight)},filtro:(c,b)=>{filtro=b.dataset.k;c.pintar()},ver:(c,b)=>{sel=+b.dataset.id;c.pintar()},
   area:(c,b)=>{area=b.dataset.k;c.pintar()},ticket:(c,b)=>{tab='tickets';c.pintar();abrirTicket(c.S.tickets.find(k=>k.id===+b.dataset.id))},
-  aTicket:(c,b)=>{for(const g of c.S.suggestions){const m=g.messages.find(m=>m.id===+b.dataset.id);if(m){tab='tickets';c.pintar();abrirTicket(null,m)}}},
+  decidir:(c,b)=>c.hacer(b,async()=>{await c.call('sugerencias/'+b.dataset.id,{status:b.dataset.k});aviso(b.dataset.k==='Aceptada'?'Aceptada. Ya está en Tickets.':'Descartada.')}),verIdeas:(c,b)=>{verIdeas=b.dataset.k;c.pintar()},
+  faq:(c,b)=>abrirFaq(c.S.faqs.find(f=>f.id===+b.dataset.id)),pedido:(c,b)=>{sel=+b.dataset.id;filtro='todos';tab='pedidos';c.pintar()},
   conv:(c,b)=>{conv=+b.dataset.id;c.pintar()},
   chofer:(c,b)=>editar(c.S.drivers.find(d=>d.id===+b.dataset.id)),
   asignar:(c,b)=>c.hacer(b,()=>c.call(`pedidos/${sel}/asignar`,{driver_id:+b.dataset.id})),
