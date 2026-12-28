@@ -1,10 +1,7 @@
 import test,{before,after} from 'node:test';
 import assert from 'node:assert/strict';
 import pg from 'pg';
-import {createApp,primerAdmin,phone,docsDeEjemplo} from '../server/app.js';
-import {crearGeo,sinPiso,lindo} from '../server/geo.js';
-import http from 'node:http';
-import {simular,avance} from '../server/simular.js';
+import {abrir} from './servidor.js';
 const db=new pg.Pool({connectionString:process.env.TEST_DATABASE_URL??'postgres:///fletes_test'});
 let app,base,cli,cli2,ch1,ch2,adm;const ids={};
 const call=async(token,path,body)=>{
@@ -15,19 +12,18 @@ const pedido={from_zone:'Caballito',to_zone:'Palermo',from_addr:'Calle 1',to_add
 const pedir=async(t,x={})=>{const p={...pedido,...x};const q=await call(t,'/api/cotizar',p);return call(t,'/api/pedidos',{...p,total:q.total})};
 before(async()=>{
   await db.query('drop schema public cascade;create schema public');
-  const P={'corrientes 1234':{lat:-34.6038,lon:-58.3841,nombre:'Corrientes Av. 1234',zona:'San Nicolás'},'santa fe 3200':{lat:-34.5885,lon:-58.4105,nombre:'Santa Fe Av. 3200',zona:'Palermo'}};
-  app=await createApp(db,{geo:{sugerir:async()=>[{texto:'Corrientes Av.',completa:false}],ubicar:async d=>P[d.toLowerCase()]??null,ruta:async()=>({km:12.4,min:30,linea:[[-34.6,-58.38],[-34.59,-58.41]]})}});await new Promise(r=>app.listen(0,r));base='http://localhost:'+app.address().port;
-  await primerAdmin(db,'1100000000','clave-admin');
+  app=await abrir({geoFijo:true});base=app.base;
+  await db.query(`insert into settings values('prueba','true')`);
+  await call('','/api/registro',{name:'Soporte',phone:'1100000000',password:'clave-admin'});await db.query(`update users set role='admin'`);
   adm=(await call('','/api/ingreso',{role:'admin',phone:'1100000000',password:'clave-admin'})).token;
   for(const[k,v,ph]of[['a',0,'1100000001'],['b',1,'1100000002']])ids[k]=(await call(adm,'/api/choferes',{name:'Chofer '+k,phone:ph,vehicle:v,plate:'aa000aa',password:'clave-chofer'})).id;
-  for(const i of Object.values(ids))await docsDeEjemplo(db,i);
+  for(const i of Object.values(ids))await call(adm,`/api/choferes/${i}/ejemplo`,{});await db.query(`delete from settings where key='prueba'`);
   const ing=async ph=>{const t=(await call('','/api/ingreso',{role:'chofer',phone:ph,password:'clave-chofer'})).token;await call(t,'/api/disponible',{available:true});return t};
   ch1=await ing('1100000001');ch2=await ing('1100000002');
   cli=(await call('','/api/registro',{name:'Ana',phone:'1100000003',password:'clave-cliente'})).token;
   cli2=(await call('','/api/registro',{name:'Beto',phone:'1100000004',password:'clave-cliente'})).token});
-after(async()=>{app.closeAllConnections();app.close();await db.end()});
+after(async()=>{await app.cerrar();await db.end()});
 
-test('normaliza celulares argentinos',()=>{for(const p of['+54 9 11 1234-5678','011 15 1234 5678','1112345678'])assert.equal(phone(p),'1112345678');assert.throws(()=>phone('123'))});
 test('flete completo',async()=>{
   const {id,code}=await pedir(cli);assert.equal(code,200);
   const o=(await call(ch1,'/api/estado')).offers.find(x=>x.id===id);assert.equal(o.total,96000);assert.ok(!('from_addr'in o)&&!('client_phone'in o));
@@ -103,16 +99,7 @@ test('mapa: precio por recorrido real y ubicación del chofer',async()=>{
   for(const from of[2,3,4])await call(ch1,`/api/pedidos/${id}/avanzar`,{from});assert.equal((await db.query('select lat from users where id=$1',[ids.a])).rows[0].lat,null);
   assert.equal((await call(ch1,`/api/pedidos/${id}/calificar`,{stars:4})).code,200);assert.equal((await call(ch1,`/api/pedidos/${id}/calificar`,{stars:1})).code,409);
   assert.deepEqual((await call(cli,'/api/estado')).user.rep,{trips:2,stars:4,votes:1});assert.deepEqual((await call(ch1,'/api/estado')).user.rep,{trips:2,stars:5,votes:1})});
-test('direcciones: sugerencias, barrio automático y respaldo',async()=>{
-  assert.equal(sinPiso('Corrientes 1234, 3B, timbre 2'),'Corrientes 1234');assert.equal(sinPiso('González, Joaquín V. 1200'),'González, Joaquín V. 1200');assert.equal(lindo('25 DE MAYO 300, CABA, CABA'),'25 de Mayo 300');
-  let caido=false;const f=(direccion,x,y,cod_partido='caba')=>({direccion,cod_partido,...(x&&{coordenadas:{x,y}})});
-  const s=http.createServer((q,r)=>{const u=new URL(q.url,'http://x'),d=u.searchParams.get('direccion');if(caido&&!u.pathname.startsWith('/g/')){r.statusCode=503;return r.end('{}')}
-    r.end(JSON.stringify(u.pathname==='/datos_utiles'?{barrio:u.searchParams.get('x')==='-58.46'?'Nuñez':'San Nicolas'}:u.pathname.startsWith('/g/')?{direcciones:[{nomenclatura:'AV RIVADAVIA 100, CABA',ubicacion:{lat:-34.608,lon:-58.371}}]}
-      :{direccionesNormalizadas:d==='corri, caba'?[f('CORRIENTES AV., CABA, CABA'),f('Corrientes, Campana',0,0,'campana')]:d==='cuba 100, caba'?[f('CUBA 100, CABA','-58.46','-34.545'),f('CUBA PJE. 100, CABA','-58.38','-34.6')]:d==='cub 100, caba'?[f('CUBA 100, CABA','-58.46','-34.545'),f('CUBAS 100, CABA','-58.5','-34.6')]:[]}))}).listen(0);
-  await new Promise(r=>s.once('listening',r));const b='http://localhost:'+s.address().port,g=crearGeo({usig:b,datos:b,georef:b+'/g',osrm:b,pausa:0});
-  assert.deepEqual(await g.sugerir('corri'),[{texto:'Corrientes Av.',completa:false}]);assert.deepEqual(await g.sugerir('co'),[]);
-  assert.deepEqual(await g.ubicar('cuba 100, 2A'),{nombre:'Cuba 100',lat:-34.545,lon:-58.46,zona:'Núñez'});assert.equal(await g.ubicar('cub 100'),null,'ambigua');assert.equal((await g.ubicar('cub 100','Núñez')).nombre,'Cuba 100');
-  caido=true;assert.deepEqual(await g.ubicar('rivadavia 100'),{lat:-34.608,lon:-58.371,nombre:'Av Rivadavia 100',zona:'Puerto Madero'});s.closeAllConnections();s.close();
+test('direcciones: barrio automático',async()=>{
   // sin barrio: lo completa la dirección, o se pide
   const p={...pedido,from_zone:null,to_zone:null,from_addr:'Corrientes 1234',to_addr:'Santa Fe 3200',from_unit:'3B'},q=await call(cli2,'/api/cotizar',p);assert.equal(q.km,12);assert.equal(q.from.zona,'San Nicolás');
   assert.equal((await call(cli2,'/api/cotizar',{...p,to_addr:''})).total,null);assert.equal((await call(cli2,'/api/pedidos',{...p,to_addr:'Nada 1',total:1})).code,400);
@@ -120,8 +107,6 @@ test('direcciones: sugerencias, barrio automático y respaldo',async()=>{
   const{id}=await call(cli2,'/api/pedidos',{...p,total:q.total}),t=(await call(cli2,'/api/estado')).trips.find(t=>t.id===id);assert.deepEqual([t.from_addr,t.from_zone,t.to_addr,t.to_zone],['Corrientes 1234, 3B','San Nicolás','Santa Fe 3200','Palermo']);
   await call(cli2,`/api/pedidos/${id}/cancelar`,{})});
 test('simulación: el auto se mueve según el estado',async()=>{
-  assert.deepEqual(avance([[0,0],[0,1],[0,2]],.75),[0,1.5]);const at=new Date(0),t={status:4,events:[{status:4,at}],route:[[-34.6,-58.4],[-34.6,-58.5]],from_zone:'Flores',to_zone:'Palermo'};
-  assert.ok(Math.abs(simular(t,36568).driver_loc.lon+58.45)<.001,'a mitad de camino');assert.equal(simular(t,99e3).driver_loc.moving,false);
   assert.equal((await call(ch1,'/api/simular',{on:true})).code,403);await call(adm,'/api/simular',{on:true});
   const{id}=await pedir(cli2);let a=await call(ch1,'/api/aviso');assert.deepEqual(a.offers.find(o=>o.id===id),{id,from_zone:'Caballito',to_zone:'Palermo',day:null,slot:null,neto:a.offers.find(o=>o.id===id).neto});
   await call(ch1,`/api/pedidos/${id}/aceptar`,{});a=await call(ch1,'/api/aviso');assert.deepEqual([a.trip,a.asignados.length,a.simular],[{id,status:1},1,true]);

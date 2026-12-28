@@ -4,3 +4,5 @@ node_modules
 *.dump
 android/cliente
 android/chofer
+__pycache__
+.pytest_cache

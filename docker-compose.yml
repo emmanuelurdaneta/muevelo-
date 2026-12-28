@@ -14,7 +14,9 @@ services:
       retries: 30
     restart: unless-stopped
   servidor:
-    build: .
+    build:
+      context: .
+      dockerfile: back/Dockerfile
     depends_on:
       db:
         condition: service_healthy

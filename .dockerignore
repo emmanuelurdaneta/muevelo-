@@ -3,3 +3,5 @@ android
 test
 .git
 .env
+back/pruebas
+**/__pycache__
